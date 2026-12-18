@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://lightstrike-ar.vercel.app/sitemap.xml
