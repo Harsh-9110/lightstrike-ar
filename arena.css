@@ -1,0 +1,166 @@
+/* Camera-first lobby */
+:root{--acid:#c2ff54;--line:#30383f;--muted:#9baab7;--fire:82px}
+#startScreen{background:radial-gradient(ellipse at 27% 24%,#17242d 0,transparent 58%),#090c10;color:#f8f9f7;align-items:safe center;padding:0;overflow:auto;touch-action:pan-y;z-index:11}
+#startScreen:not(.hidden){display:block}
+.deck{max-width:1040px;margin:auto;padding:clamp(15px,3.5vw,42px) max(18px,env(safe-area-inset-left)) max(38px,env(safe-area-inset-bottom));text-align:left}
+.deck *,#versusSetup *{touch-action:pan-y}
+.deck button,#versusSetup button,.deck input,#versusSetup select,.deck select{border:1px solid var(--line);border-radius:10px;background:#1a2027;color:#f6f8fa;line-height:1.25;font-family:inherit;font-size:14px;letter-spacing:0;font-weight:700;box-shadow:none;text-shadow:none;padding:11px 14px;cursor:pointer;min-height:45px;clip-path:none;text-transform:none}
+.deck button,#versusSetup button{transition:background .15s,transform .15s,border-color .15s}
+.deck button:active,#versusSetup button:active{transform:scale(.98)}
+.deck button:hover,#versusSetup button:hover{border-color:#879699}
+.deck button:focus-visible,.deck input:focus-visible,summary:focus-visible,#versusSetup button:focus-visible{outline:2px solid var(--acid);outline-offset:2px}
+.deck input,.deck select,#versusSetup select{min-width:0;width:100%;font-size:16px;text-align:left;text-transform:none;cursor:text;background:#0d1116}
+#versusSetup select{cursor:pointer;font-size:14px}
+.deck button small,#versusSetup small{display:block;color:var(--muted);font-size:12px;letter-spacing:0;line-height:1.4;font-weight:500;margin-top:4px}
+.brand,.brand>div,.vTop,.idRow,.joinRow,.tools{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{margin-bottom:24px}
+.brand svg,.brand h1 em,.vTop b{color:var(--acid)}
+.brand h1,.brand h1 em{font-size:clamp(18px,3.1vw,29px);text-shadow:none;letter-spacing:-.06em;font-weight:950;font-style:italic;margin:0}
+.deck .quiet,#versusSetup .quiet,.tools #landscapeBtn{background:none;border:0;color:#c5cdd2;min-height:40px;font-size:13px;padding:6px}
+.quiet b{display:inline-block;border:1px solid #53626b;border-radius:50%;padding:2px 6px;color:var(--acid);margin-left:5px}
+.gridLive{display:grid;gap:20px;grid-template-columns:1.17fr 1fr;grid-template-rows:auto 1fr;align-items:start}
+.gridLive>*{min-width:0}
+.art{position:relative;overflow:hidden;isolation:isolate;display:flex;min-height:298px;align-items:end;padding:26px;border:1px solid #354859;border-radius:19px;background:radial-gradient(circle at 70% 51%,#0b1828 0%,transparent 32%),radial-gradient(ellipse at 87% 38%,#ba234944,transparent 43%),radial-gradient(ellipse at 48% 45%,#006fa082,transparent 60%),#0c151e}
+.art svg{position:absolute;right:-3%;width:100%;height:100%;top:0;z-index:-1}
+.art:after{content:"";position:absolute;inset:0;background:linear-gradient(70deg,#0a121df5,transparent 69%);z-index:-1}
+.art h2{margin:27px 0 18px;font-size:clamp(56px,6.4vw,80px);line-height:.83;font-weight:1000;font-style:italic;letter-spacing:-.075em;color:white}
+.art p{font-size:15px;line-height:1.45;max-width:295px;color:#d3dee5;margin:0;text-shadow:0 1px 3px black}
+.eyebrow{font:700 11px/1.3 ui-monospace,monospace;color:var(--muted);letter-spacing:.15em;text-transform:uppercase}
+.art .eyebrow{color:var(--acid)}
+.deck #roomSec,#versusSetup .card{grid-column:2;grid-row:1/3;background:#12171d;border:1px solid #2e373e;padding:23px;border-radius:18px;clip-path:none;box-shadow:none;backdrop-filter:none;color:#f3f6f9;text-align:left}
+.pick,.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.pick>button,.tiles button{text-align:left}
+.pick>button:only-child,.pick>button:first-child:has(+[hidden]+[style*="none"]){grid-column:span 2}
+#roomSec .pick .sel,#roomSec .pick .sel:hover{background:#222e1c;color:var(--acid);border-color:#93bf4a}
+.pick .sel small{color:#cadbb7}
+.idRow{margin:14px 0;color:#bac4cf;font-size:14px}
+.idRow input{max-width:68%}
+.deck .launch,#versusSetup .launch{display:flex;justify-content:space-between;align-items:center;gap:4px;text-align:left;padding:13px 17px;min-height:52px;color:#101609;background:var(--acid);font-size:16px;font-weight:850;width:100%;border:0}
+.deck .launch:hover,#versusSetup .launch:hover{background:#d2ff86}
+.launch span{line-height:1.1}#hostShortBtn span{font-size:22px}
+.joinRow{margin:10px 0}
+.joinRow button{white-space:nowrap;min-width:42%}
+#shortCodeIn{text-transform:uppercase;letter-spacing:.08em}
+#shortCodeIn::placeholder{letter-spacing:0;text-transform:none;color:#97a8b3;font-size:14px}
+.deck #mpStatus,#vRulesText,#versusStatus,#versusMotionStatus,.vNote,#startScreen .note,#permStatus{font-size:13px;line-height:1.5;letter-spacing:0;color:#afbfce;font-weight:500;margin:12px 0 0;min-height:0}
+.deck #roster{font-size:13px;color:#b7e7fb}
+.deck details,#versusSetup details{font-size:13px;border:0;padding:0;color:#adbac7;line-height:1.55;margin-top:10px}
+.deck summary,#versusSetup summary{cursor:pointer;font-size:13px;padding:9px 0;font-weight:600;letter-spacing:0;color:#bac6d1}
+#roomSec #hostCodePanel{background:#0c1015;border:1px solid var(--line);border-radius:12px;overflow:auto;text-align:left}
+#roomQR{float:right}#roomQR svg{display:block;width:112px;height:112px}
+#hostCodePanel #hostCodeBig{font-size:clamp(23px,3vw,33px);color:var(--acid);letter-spacing:.06em}
+#hostCodePanel .quiet{font-size:12px}
+#roomSec:has(#hostCodePanel.show) .joinRow,#roomSec:has(#hostCodePanel.show) .idRow,#roomSec:has(#hostCodePanel.show) #hostShortBtn{display:none}
+.deck .tiles button{position:relative;padding-left:47px}
+.tiles button b{position:absolute;left:15px;top:13px;font-size:22px;color:var(--acid)}
+.extras button,.extras button:hover{background:#101419}
+.tools{align-items:start;padding:8px 0;margin-top:18px;border-top:1px solid var(--line);flex-direction:row-reverse}
+.deck .homeSetup{margin:0;flex:1;min-width:0}
+#whatsAR{margin:0;border-top:1px solid var(--line);padding-top:6px}
+.deck footer{font-size:12px;color:#81909d;margin-top:12px}
+.creditFixed{display:none!important}
+#appTab.show{display:none}
+#versusSetup{background:#05080deb;overflow:auto}
+#versusSetup .card{width:min(800px,100%);overflow:auto;touch-action:pan-y}
+.vSplit{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:12px}
+.vSplit>div{min-width:0}
+#viewFinder{position:relative;background:#06090d;overflow:hidden;border-radius:12px;display:grid;place-items:center;margin-bottom:12px}
+#miniCam{width:100%;height:clamp(125px,25vh,234px);object-fit:contain}
+#viewFinder i{position:absolute;width:13%;aspect-ratio:1;border:2px dashed var(--acid)}
+#previewLock{position:absolute;bottom:6px;background:#000a;border-radius:5px;padding:4px;font-size:12px}
+#versusSetup #versusCardBtn{width:100%;border-left:6px solid var(--ink);text-align:left}
+#versusCardBtn strong{color:var(--ink)}
+#vRoster{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#vRoster span{background:#080c11;border-radius:4px;border-bottom:3px solid var(--ink);font-size:12px;padding:7px;overflow-wrap:anywhere}
+#versusSetup label{font-size:14px;display:block;margin-top:12px}
+#versusSetup input{accent-color:var(--acid);vertical-align:middle}
+#versusSetup input[type=checkbox]{width:18px;height:18px}
+#versusStatus{color:var(--acid);margin:8px 0}
+#versusSetup .pick button{min-width:0}
+.vNote{font-size:12px}
+#roomSec [hidden],#versusSetup [hidden]{display:none!important}
+@media(max-width:719px){
+ .gridLive{display:flex;flex-direction:column;align-items:stretch;gap:16px}
+ .art{min-height:152px;padding:16px}.art h2{font-size:47px;margin:18px 0 0}.art p{display:none}.art svg{width:84%;right:-8%}
+ .deck{max-width:550px;padding-top:max(12px,env(safe-area-inset-top))}.brand{margin-bottom:13px}.brand svg{width:25px}
+ .deck #roomSec,#versusSetup .card{padding:15px}
+ .tiles button small{font-size:11px}.deck .tiles button{padding-left:11px}.tiles button b{display:none}
+ .vSplit{grid-template-columns:100%;gap:12px}
+ .eyebrow{font-size:10px}.brand .quiet{font-size:12px}.brand .quiet b{display:none}
+ #roomQR svg{width:84px;height:84px}
+}
+@media(orientation:landscape) and (max-height:540px){
+ .deck{padding:7px max(18px,env(safe-area-inset-left)) 30px}.brand{margin-bottom:5px}.brand h1{font-size:21px}
+ .art{padding:15px;min-height:163px}.art h2{font-size:52px;margin:18px 0 0}.art p{display:none}.art svg{width:80%}
+ .deck #roomSec{padding:12px}.idRow{margin:7px 0}.deck .launch{min-height:44px;padding:8px 13px}
+ .gridLive{gap:12px}.pick,.tiles{margin-top:8px;gap:7px}.deck .pick button,.deck .tiles button{padding:8px 10px}.tiles button b{display:none}
+ .deck .tiles button small{font-size:11px}.vSplit{grid-template-columns:1fr 1fr;gap:15px}.vTop{height:32px}
+ #versusSetup .card{padding:10px 14px}.vSplit{margin-top:6px}#versusSetup details{margin:0}#vRoster{margin:6px 0}
+}
+.duelling :is(#joy,#radarWrap,#turnL,#turnR,#grenadeBtn,#scoreBox,#waveLabel,#scan){display:none!important}
+.duelling #midHud{position:absolute;left:50%;transform:translateX(-50%);background:#07121cdc;padding:6px 10px;border-radius:9px}
+.duelling #matchTimer{color:white;font-size:14px;letter-spacing:.07em;white-space:pre}
+.duelling #waveSub{font-size:11px}
+.duelling #connStatus{top:calc(env(safe-area-inset-top) + 47px);font-size:10px;white-space:nowrap;letter-spacing:.05em}
+.duelling #versusGuide{top:calc(env(safe-area-inset-top) + 76px);font-size:12px;border:0;border-radius:5px;color:var(--acid);background:#0009;letter-spacing:.03em}
+.duelling #markerBox{border:2px solid;border-radius:5px;box-shadow:0 0 0 1px #0007}
+.duelling #markerLabel{font-size:11px;letter-spacing:.03em}
+.duelling #fireBtn{width:var(--fire);height:var(--fire);background:#ff365b66;border:2px solid white;box-shadow:inset 0 0 0 5px #0003}
+.duelling #fireBtn.firing{background:#ff365bcc}
+.duelling #aimBtn{left:max(env(safe-area-inset-left),18px);width:60px;height:60px}
+.duelling #reloadBtn{right:calc(var(--fire) + 32px)}
+.duelling #ammoBox{bottom:calc(var(--fire) + 30px)!important}
+.duelling #ammoPips,.duelling #reloadMsg{display:none}
+.duelling #weaponBar{bottom:calc(env(safe-area-inset-bottom) + 12px)}
+.duelling .wepBtn{min-width:58px;min-height:42px}
+.duelling.southpaw #fireBtn{right:auto;left:18px}
+.duelling.southpaw #aimBtn{left:auto;right:18px}
+.duelling.southpaw #reloadBtn{right:auto;left:calc(var(--fire) + 32px)}
+.duelling #cross[data-look=dot] :is(.ring,.tick){display:none}
+.duelling #cross[data-look=lime] *{border-color:var(--acid);color:var(--acid)}
+.duelling #cross[data-look=lime] .dot{background:var(--acid)}
+.duelling #banner h2{font-size:clamp(22px,5vw,44px)}
+.duelling #banner p{font-size:12px;letter-spacing:.05em}
+.duelling #banner.show{animation-duration:.82s}
+#arHit,#arTrace{position:absolute;opacity:0;pointer-events:none}
+#arHit{left:53%;top:40%;font-size:19px;font-weight:900;color:#d6ff96;text-shadow:0 1px 3px #000}
+#arTrace{left:66%;top:81.5%;height:2px;background:linear-gradient(90deg,#fff0,#ffeeaf,#fff3);transform-origin:left;box-shadow:0 0 4px #f7a338}
+@media(max-width:640px){
+ .duelling #vitals{min-width:78px;padding:5px}.duelling #vitals .bar{display:none}
+ .duelling #vitals .vlabel{font-size:8px;width:35px;letter-spacing:0}.duelling #vitals .vnum{font-size:11px;width:22px}
+ .duelling #matchTimer{font-size:11px;letter-spacing:0}
+ .duelling #weaponBar{bottom:calc(env(safe-area-inset-bottom) + 138px)}
+ .duelling #ammoBox{bottom:calc(var(--fire) + 18px)!important;padding:3px 6px;top:auto}
+ .duelling #ammoNum{font-size:16px}.duelling #feed{max-width:40vw;top:150px}
+ .duelling #fireBtn{right:12px}.duelling #reloadBtn{right:calc(var(--fire) + 21px)}
+}
+@media(max-height:480px) and (max-width:710px){.duelling #weaponBar{bottom:9px}.duelling .wepBtn{min-width:44px;padding:3px;font-size:10px}.duelling .wepBtn small{display:none}}
+#helpScreen{z-index:71;background:#06090eea}
+#versusSetup .pick[hidden]{display:none!important}
+#versusSetup input[type=range]{touch-action:none}
+#startScreen .tools #landscapeBtn{max-width:45%;font-size:12px}
+.deck #shortCodeIn{height:46px;min-height:46px}
+.art p{max-width:230px}
+.art h2{letter-spacing:-.055em}
+#startScreen .pick #playVersusBtn{grid-column:1/-1;text-align:center}
+#roomSec .pick:has(#startMatchBtn[style*="flex"]) #playVersusBtn{display:none}
+#roomSec:not(.arena) #startMatchBtn{grid-column:1/-1}
+#roomSec.arena #aiFillBtn{grid-column:1/-1}
+#roomSec [hidden]{display:none!important}
+#roomSec .pick #startMatchBtn{justify-content:center}
+#roomSec #hostShortBtn>span{display:block}
+#startScreen .art svg{right:-6%}
+.tiles button b{font-size:0;width:19px;height:19px;top:21px;border:2px solid var(--acid);border-radius:50%}
+.tiles button b:after{content:"";position:absolute;inset:5px;background:var(--acid);border-radius:50%}
+.tiles button:first-child b{clip-path:polygon(20% 0,100% 50%,20% 100%);background:var(--acid);border:0;border-radius:0}
+.tiles button:nth-child(3) b{border-radius:4px}
+.tiles button:nth-child(4) b{border-radius:2px;transform:rotate(45deg);width:16px;height:16px}
+@media(min-width:720px) and (min-height:541px){.art h2{font-size:clamp(48px,5.5vw,70px)}.art svg{width:93%}}
+@media(max-width:385px){.brand>div{gap:5px}.deck{padding-left:12px;padding-right:12px}.brand .quiet{padding:0}.art h2{font-size:40px}#roomSec .pick button{padding:10px 6px}.art .eyebrow{font-size:9px}}
+.duelling #camStatus{top:calc(env(safe-area-inset-top) + 72px)}
+.duelling #gyroPill{top:calc(env(safe-area-inset-top) + 109px)}
+.duelling #feed{top:calc(env(safe-area-inset-top) + 148px);max-width:29vw}
+.duelling #gl{touch-action:none}
+#arShare{min-height:44px}
+#startScreen .quiet b{font-size:13px}
+
