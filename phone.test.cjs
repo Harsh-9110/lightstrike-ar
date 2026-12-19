@@ -44,7 +44,7 @@ assert.equal(a.AC,null);assert.equal(pauses,1);
 assert.doesNotMatch(src,/createElement\("audio"\)|makeSilentLoop/);
 for(const ios of [true,false]){
  const nodes={};
- const setup={isIOS:()=>ios,isStandalone:()=>false,state:'title',
+ const setup={navigator:{},isIOS:()=>ios,isStandalone:()=>false,state:'title',
    $:id=>nodes[id]||(nodes[id]={}),deferredInstall:null};
  vm.runInNewContext(part('function openAppSheet(){','function closeAppSheet()')
    .replace('  $("appSheet").classList.add("show");',''),setup);

@@ -5858,10 +5858,34 @@ function isTopLevel(){try{return window.self===window.top;}catch(e){return false
 function updateAppTab(){
   const installed=isStandalone();
   $("appTab").classList.remove("show");
-  const text=installed?"Home screen app ✓":"Add to Home Screen";
-  $("installHomeBtn").innerHTML=text+"<small>"+(installed?"Browser address bars are hidden":"More screen space on iPhone and Android")+"</small>";
+  const direct=typeof navigator.install==="function"||!!deferredInstall;
+  const text=installed?"Home screen app ✓":direct?"Install app":"Add to Home Screen";
+  $("installHomeBtn").innerHTML=text+"<small>"+(installed?"Browser address bars are hidden":direct?"Open the browser’s install confirmation":"More screen space on iPhone and Android")+"</small>";
+  $("installSetupBtn").textContent=direct?"Install app for more space":"Add to Home Screen for more space";
   $("installHomeBtn").hidden=installed;
   $("installSetupBtn").hidden=installed;
+  $("appShareBtn").textContent=direct?"INSTALL APP":"SHOW INSTALL STEPS";
+}
+async function installFromTap(){
+  if(isStandalone())return openAppSheet();
+  if(state==="playing")pauseGame();
+  if(typeof navigator.install==="function"){
+    try{
+      await navigator.install();
+      updateAppTab();
+      return;
+    }catch(e){if(e.name!=="AbortError")openAppSheet();return}
+  }
+  if(deferredInstall){
+    const prompt=deferredInstall;deferredInstall=null;
+    updateAppTab();
+    try{
+      await prompt.prompt();
+      const choice=await prompt.userChoice;
+      if(choice?.outcome==="accepted")return;
+    }catch(e){}
+  }
+  openAppSheet();
 }
 function openAppSheet(){
   if(state==="playing")pauseGame();
@@ -5880,7 +5904,7 @@ function openAppSheet(){
   $("appSteps").hidden=installed;
   $("appShareBtn").hidden=installed;
   $("appCopyBtn").hidden=installed;
-  $("appShareBtn").innerHTML="<span>"+(!ios&&deferredInstall?"INSTALL APP":"SHOW INSTALL STEPS")+"</span>";
+  $("appShareBtn").innerHTML="<span>"+(typeof navigator.install==="function"||deferredInstall?"INSTALL APP":"SHOW INSTALL STEPS")+"</span>";
   status.textContent="";
   $("appSheet").classList.add("show");
 }
@@ -5888,8 +5912,8 @@ function openAppSheet(){
 function closeAppSheet(){$("appSheet").classList.remove("show");}
 function bindAppTab(){
   $("appTab").addEventListener("click",openAppSheet);
-  $("installHomeBtn").addEventListener("click",openAppSheet);
-  $("installSetupBtn").addEventListener("click",openAppSheet);
+  $("installHomeBtn").addEventListener("click",installFromTap);
+  $("installSetupBtn").addEventListener("click",installFromTap);
   $("appCloseBtn").addEventListener("click",function(){
     sfx.ui();closeAppSheet();
     if(state==="paused")$("pauseScreen").classList.remove("hidden");
@@ -5900,16 +5924,8 @@ function bindAppTab(){
   $("appShareBtn").addEventListener("click",function(){
     audioInit();
     var status=$("appSheetStatus");
-    if(deferredInstall&&!isIOS()){
-      const prompt=deferredInstall;deferredInstall=null;
-      prompt.prompt();
-      prompt.userChoice.then(function(choice){
-        status.textContent=choice&&choice.outcome==="accepted"
-          ?"Installing ✓ — open Lightstrike AR from your home screen."
-          :"Install dismissed — tap INSTALL APP any time to retry.";
-        if(choice&&choice.outcome==="accepted")deferredInstall=null;
-        updateAppTab();
-      }).catch(function(){});
+    if(typeof navigator.install==="function"||deferredInstall){
+      installFromTap();
       return;
     }
     status.textContent=isIOS()?"Tap Safari’s Share button, then Add to Home Screen and Add.":
@@ -5919,16 +5935,16 @@ function bindAppTab(){
     audioInit();
     var status=$("appSheetStatus");
     if(!isTopLevel()){
-      status.textContent="Open this game in Safari to copy its link, then Share ⤴ → Add to Home Screen.";
+      status.textContent=isIOS()?"Open this game in Safari, then Share → Add to Home Screen.":"Open this game in Chrome, then use Install app or the ⋮ menu.";
       return;
     }
-    function done(){status.textContent="Link copied ✓ — paste it in Safari, then Share ⤴ → Add to Home Screen.";}
+    function done(){status.textContent=isIOS()?"Link copied — open it in Safari, then Share → Add to Home Screen.":"Link copied — open it in Chrome, then Install app or ⋮ → Add to Home screen.";}
     if(navigator.clipboard&&navigator.clipboard.writeText){
       navigator.clipboard.writeText(location.href).then(done).catch(function(){
-        status.textContent="Copy was blocked — long-press the address bar in Safari to copy the link.";
+        status.textContent="Copy was blocked — use your browser’s address bar to copy the link.";
       });
     }else{
-      status.textContent="Long-press the address bar in Safari to copy the link.";
+      status.textContent="Long-press your browser’s address bar to copy the link.";
     }
   });
 }
