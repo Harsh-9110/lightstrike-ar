@@ -1,5 +1,5 @@
 /* Camera-first lobby */
-:root{--acid:#c2ff54;--line:#30383f;--muted:#9baab7;--fire:82px}
+:root{--acid:#65edff;--line:#30383f;--muted:#9baab7;--fire:82px}
 #startScreen{background:radial-gradient(ellipse at 27% 24%,#17242d 0,transparent 58%),#090c10;color:#f8f9f7;align-items:safe center;padding:0;overflow:auto;touch-action:pan-y;z-index:11}
 #startScreen:not(.hidden){display:block}
 .deck{max-width:1040px;margin:auto;padding:clamp(15px,3.5vw,42px) max(18px,env(safe-area-inset-left)) max(38px,env(safe-area-inset-bottom));text-align:left}
@@ -31,12 +31,12 @@
 .pick,.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 .pick>button,.tiles button{text-align:left}
 .pick>button:only-child,.pick>button:first-child:has(+[hidden]+[style*="none"]){grid-column:span 2}
-#roomSec .pick .sel,#roomSec .pick .sel:hover{background:#222e1c;color:var(--acid);border-color:#93bf4a}
-.pick .sel small{color:#cadbb7}
+#roomSec .pick .sel,#roomSec .pick .sel:hover{background:#10303b;color:var(--acid);border-color:#46c6db}
+.pick .sel small{color:#b3d9e2}
 .idRow{margin:14px 0;color:#bac4cf;font-size:14px}
 .idRow input{max-width:68%}
 .deck .launch,#versusSetup .launch{display:flex;justify-content:space-between;align-items:center;gap:4px;text-align:left;padding:13px 17px;min-height:52px;color:#101609;background:var(--acid);font-size:16px;font-weight:850;width:100%;border:0}
-.deck .launch:hover,#versusSetup .launch:hover{background:#d2ff86}
+.deck .launch:hover,#versusSetup .launch:hover{background:#94f5ff}
 .launch span{line-height:1.1}#hostShortBtn span{font-size:22px}
 .joinRow{margin:10px 0}
 .joinRow button{white-space:nowrap;min-width:42%}
@@ -153,8 +153,6 @@
 .tiles button b{font-size:0;width:19px;height:19px;top:21px;border:2px solid var(--acid);border-radius:50%}
 .tiles button b:after{content:"";position:absolute;inset:5px;background:var(--acid);border-radius:50%}
 .tiles button:first-child b{clip-path:polygon(20% 0,100% 50%,20% 100%);background:var(--acid);border:0;border-radius:0}
-.tiles button:nth-child(3) b{border-radius:4px}
-.tiles button:nth-child(4) b{border-radius:2px;transform:rotate(45deg);width:16px;height:16px}
 @media(min-width:720px) and (min-height:541px){.art h2{font-size:clamp(48px,5.5vw,70px)}.art svg{width:93%}}
 @media(max-width:385px){.brand>div{gap:5px}.deck{padding-left:12px;padding-right:12px}.brand .quiet{padding:0}.art h2{font-size:40px}#roomSec .pick button{padding:10px 6px}.art .eyebrow{font-size:9px}}
 .duelling #camStatus{top:calc(env(safe-area-inset-top) + 72px)}
@@ -164,3 +162,24 @@
 #arShare{min-height:44px}
 #startScreen .quiet b{font-size:13px}
 
+
+.virtual #camBtn,.virtual #camStatus{display:none!important}
+#roomSec.arena #startMatchBtn{grid-column:1/-1;background:var(--acid);color:#0a1723}
+#roomSec #aiFillBtn{text-align:center;font-size:13px}
+#startScreen .art:has(~ .arena) h2{font-size:clamp(39px,5.3vw,63px)}
+#startScreen .art:has(~ .arena) p{max-width:255px}
+#startScreen .art:has(~ .arena) svg{right:-11%}
+#startScreen #playVirtual{background:linear-gradient(110deg,#143643,#16222d);border-color:#326070}
+#startScreen .extras button{background:transparent}
+#startScreen .tiles button:hover,#startScreen .extras button:hover{border-color:var(--acid)}
+
+@media(min-width:701px), (orientation:landscape){
+ .virtual #ammoBox{bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 160px)!important}
+}
+@media(orientation:landscape) and (max-height:520px){
+ .virtual #ammoBox{padding:4px 8px;bottom:calc(env(safe-area-inset-bottom,0px) + 140px)!important}
+ .virtual #ammoNum{font-size:23px}
+ .virtual #ammoPips,.virtual #connStatus{display:none}
+ .virtual #reloadMsg{font-size:10px;letter-spacing:.09em}
+ .virtual #gyroPill{top:67px}
+}

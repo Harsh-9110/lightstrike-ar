@@ -727,7 +727,7 @@ function initGL(){
     noGL=true;
     const noop=()=>{};
     renderer={setSize:noop,setClearColor:noop,setPixelRatio:noop,domElement:document.createElement("canvas")};
-    for(const id of ["playVirtual","playAR","playAIMatch","kindArenaBtn"]){$(id).disabled=true;$(id).style.opacity=.42}
+    for(const id of ["playVirtual","playAR","kindArenaBtn"]){$(id).disabled=true;$(id).style.opacity=.42}
     setText("startNote","3D unavailable in this browser. Camera duels still work in lightweight mode.");
     setText("mpStatus","Lightweight mode · Camera duels available. Use a WebGL 2 browser for 3D arenas.");
   }
@@ -828,9 +828,9 @@ function buildWorld(){
   for(var k=0;k<8;k++){
     var a2=(k/8)*TAU+0.39;
     var pil=new THREE.Mesh(new THREE.CylinderGeometry(0.32,0.55,9,6),pilMat);
-    pil.position.set(Math.cos(a2)*17,4.5,Math.sin(a2)*17);worldGroup.add(pil);
+    pil.position.set(Math.cos(a2)*17,4.5,Math.sin(a2)*17);pil.userData.soloPillar=true;worldGroup.add(pil);
     var orb=new THREE.Sprite(new THREE.SpriteMaterial({map:texGlowCyan,transparent:true,opacity:0.85,depthWrite:false}));
-    orb.position.set(pil.position.x,9.5,pil.position.z);orb.scale.set(3.2,3.2,1);worldGroup.add(orb);
+    orb.position.set(pil.position.x,9.5,pil.position.z);orb.scale.set(3.2,3.2,1);orb.userData.soloPillar=true;worldGroup.add(orb);
   }
   // drifting holo rings
   worldGroup.userData.holo=[];
@@ -1878,6 +1878,7 @@ function spawnEnemyShot(from,to,speed,dmg,hex,attacker){
   return shot;
 }
 function orbHitMeshes(){
+  if(gameMode==="match")return [];
   return enemyShots.filter(function(s){return !s.dead;}).map(function(s){return s.hit;});
 }
 function destroyShot(shot,intercepted){
@@ -1901,12 +1902,18 @@ function updateEnemyShots(dt){
   for(var i=enemyShots.length-1;i>=0;i--){
     var s=enemyShots[i];
     s.life-=dt;
+    const prev=gameMode==="match"?s.mesh.position.clone():null;
     s.mesh.position.addScaledVector(s.vel,dt);
+    if(prev&&blocked(prev,s.mesh.position,.12,prev.y,s.mesh.position.y)){destroyShot(s,false);continue}
     if(Math.random()<0.8)burst(s.mesh.position,0xff5c7a,1,0.35,0);
     var p=s.mesh.position;
     if(s.life<=0||p.y<0.05&&!arMode){destroyShot(s,false);continue;}
-    if(state!=="playing"||localDead||countdownT>0)continue;
-    if(p.distanceTo(eye)<1.12){
+    if(state!=="playing"||countdownT>0)continue;
+    if(gameMode==="match"&&!mp.isHost){
+      if(participants.some(q=>q.alive&&q!==s.attacker&&Math.hypot(p.x-q.pos.x,p.z-q.pos.z)<.95&&p.y>.3&&p.y<2.3))destroyShot(s,false);
+      continue;
+    }
+    if(!localDead&&p.distanceTo(eye)<1.12){
       var fromPos=s.attacker&&s.attacker.pos?s.attacker.pos:p;
       destroyShot(s,false);
       hurtPlayer(s.dmg,fromPos,s.attacker&&s.attacker.isAI!==undefined?s.attacker:null);
@@ -2084,8 +2091,8 @@ var aimNDC={x:0,y:0},mouseAim=false;
 var keys={};
 var waveQuota=0,waveKilled=0;
 var playerPos=null; // set after THREE loads (boot)
-var gameMode="survival",matchMode="tdm",matchTimeLeft=0,countdownT=0,roundNum=1;
-var myName="Pilot",myTeam="cyan",myColor="#37d5ff",aiFill=true;
+var gameMode="survival",matchTimeLeft=0,countdownT=0;
+var myName="Pilot",aiFill=false;
 var grenades=2,grenadeCd=0,rapidT=0,damageT=0,calmMode=false;
 var localDead=false,respawnT=0,streak=0,assists=0,deaths=0;
 
@@ -2178,16 +2185,12 @@ function updateHUD(){
     gb.style.filter=grenadeCd>0?"grayscale(0.7)":"";}
   if(gameMode==="match"){
     var mm=Math.max(0,Math.ceil(matchTimeLeft));
-    $("matchTimer").textContent=Math.floor(mm/60)+":"+("0"+(mm%60)).slice(-2)+"  ·  CYAN "+teamScores.cyan+" — "+teamScores.magenta+" MAGENTA";
-    $("waveLabel").textContent=matchMode==="ffa"?"FREE-FOR-ALL":matchMode==="elim"?"ELIMINATION · ROUND "+roundNum:matchMode==="zone"?"CAPTURE THE ZONE":"TEAM DEATHMATCH";
-    $("waveSub").textContent=localDead?"Respawning in "+Math.ceil(respawnT)+"s":participants.filter(function(p){return p.alive;}).length+" combatants active";
+    $("matchTimer").textContent=Math.floor(mm/60)+":"+("0"+(mm%60)).slice(-2)+"  ·  "+kills+" / 12";
+    $("waveLabel").textContent="FREE-FOR-ALL";
+    $("waveSub").textContent=localDead?"Respawning in "+Math.max(1,Math.ceil(respawnT))+"s":
+      deaths+" deaths · "+participants.filter(p=>p.alive&&!p.isLocal).length+" enemies";
   }else if(gameMode==="versus"){
     versusHud();
-  }else if(gameMode==="marker"){
-    var ms=Math.max(0,Math.ceil(matchTimeLeft));
-    $("matchTimer").textContent=Math.floor(ms/60)+":"+("0"+(ms%60)).slice(-2);
-    $("waveLabel").textContent="MARKER DUEL";
-    $("waveSub").textContent="Target hull "+Math.max(0,Math.ceil(markerTargetHp))+" · "+markerStatus;
   }else{
     $("matchTimer").textContent="";
   }
@@ -2265,9 +2268,9 @@ function shoot(){
     worldMuzzleLight.color.copy(muzzleLight.color);worldMuzzleLight.intensity=42;}
   if(!noGL&&!(gameMode==="versus"&&round.lite))puffSmoke(muzzleWorld,0.34,0.75,false);
   haptic(curWeapon===2?[30,25,20]:curWeapon===1?8:12); // shotgun thump / AK buzz / pistol snap
-  if(gameMode==="marker"){markerShoot(W);updateHUD();if(ammo===0)startReload();return;}
   if(gameMode==="versus"){versusShoot(W);updateHUD();if(ammo===0)startReload();return;}
   var targets=hitMeshes.concat(participantHitMeshes()).concat(pickupHitMeshes()).concat(orbHitMeshes());
+  if(gameMode==="match")targets.push(coverMesh);
   var spread=W.spread*(1-adsT*0.68)*(1+bloom*0.5);
   for(var p=0;p<W.pellets;p++){
     var ndc={x:aimNDC.x+rand(-spread,spread),y:aimNDC.y+rand(-spread,spread)};
@@ -2601,7 +2604,7 @@ function cameraErrorMessage(err){
   if(name==="NotAllowedError"||name==="SecurityError")
     return "Camera permission was denied. Tap ENABLE CAMERA again and choose Allow — or allow camera for this site in your browser's site settings, then retry. No camera? PLAY ARENA works without it.";
   if(name==="NotFoundError"||name==="OverconstrainedError")
-    return "No usable camera was found on this device. PLAY ARENA and AI MATCH work fully without a camera.";
+    return "No usable camera was found on this device. Solo arena works fully without a camera.";
   if(name==="NotReadableError"||name==="AbortError")
     return "The camera is busy in another app. Close that app, then tap ENABLE CAMERA again — or play PLAY ARENA.";
   return "Camera couldn't start ("+(name||"unavailable")+"). Check that no other app is using it, then tap ENABLE CAMERA again — or play PLAY ARENA.";
@@ -2624,13 +2627,13 @@ function enableCameraFlow(){
   audioInit();
   if(camState==="live"&&camStream){
     setARMode(true);
-    permStatus("Camera is LIVE ✓ — you're seeing your room behind the menu. Tap PLAY IN AR or AR MARKER DUEL.");
+    permStatus("Camera is LIVE ✓ — you're seeing your room behind the menu. Tap PLAY IN AR.");
     return;
   }
   permStatus("Requesting rear camera… tap Allow when your browser asks.");
   startCamera().then(function(){
     setARMode(true);
-    permStatus("Camera LIVE ✓ — your room is behind this menu. Now tap PLAY IN AR or AR MARKER DUEL. Video never leaves your device.");
+    permStatus("Camera LIVE ✓ — your room is behind this menu. Now tap PLAY IN AR. Video never leaves your device.");
     sfx.ui();
   }).catch(function(err){
     setARMode(false);
@@ -2852,6 +2855,7 @@ function calibrateAim(silent){
 
 /* ================= FLOW ================= */
 function resetGame(){
+  countdownT=0;
   clearEnemies();
   score=0;kills=0;shots=0;hits=0;wave=1;hp=100;shield=50;
   combo=0;comboTimer=0;bestCombo=0;ammo=AMMO_MAX;reloading=0;fireCd=0;
@@ -2883,6 +2887,7 @@ function beginPlay(){
   state="playing";
   statsMatchStart();
   renderer.domElement.style.visibility="visible";fpsEMA=60;qualityTimer=3;applyQuality();setupMode();
+  $("restartBtn").hidden=gameMode!=="survival";$("restartBtn").style.display=gameMode==="survival"?"":"none";
   $("startScreen").classList.add("hidden");
   $("endScreen").classList.add("hidden");
   $("pauseScreen").classList.add("hidden");
@@ -2910,7 +2915,7 @@ function beginPlay(){
 function pauseGame(){
   if(state!=="playing")return;
   state="paused";firing=false;updateAppTab();
-  if(gameMode==="versus")setText("pauseStats","The shared round continues while this menu is open.");else $("pauseStats").textContent="Wave "+wave+" · Score "+fmt(score)+" · "+kills+" kills · Best combo ×"+Math.min(Math.max(bestCombo,1),5);
+  if(gameMode==="match")setText("pauseStats",kills+" eliminations · "+deaths+" deaths");else if(gameMode==="versus")setText("pauseStats","The shared round continues while this menu is open.");else $("pauseStats").textContent="Wave "+wave+" · Score "+fmt(score)+" · "+kills+" kills · Best combo ×"+Math.min(Math.max(bestCombo,1),5);
   $("pauseScreen").classList.remove("hidden");
 }
 function resumeGame(){
@@ -2921,7 +2926,7 @@ function resumeGame(){
 function gameOver(won){
   state="over";firing=false;
   statsRecordResult(won);
-  if(won){sfx.victory();banner("SECTOR CLEARED","The Dreadnought is scrap");}
+  if(won){sfx.victory();if(gameMode==="survival")banner("SECTOR CLEARED","The Dreadnought is scrap");}
   else sfx.over();
   $("endKicker").textContent=won?"Victory — sector secured":"Signal lost";
   $("endTitle").innerHTML=won?"YOU <em>WIN</em>":"GAME <em>OVER</em>";
@@ -2934,17 +2939,24 @@ function gameOver(won){
   $("stAcc").textContent=(shots?Math.min(100,Math.round(hits/shots*100)):0)+"%";
   $("endlessBtn").style.display=(won&&gameMode==="survival")?"flex":"none";
   renderLeaderboard();
-  setTimeout(function(){$("endScreen").classList.remove("hidden");},won?900:600);
+  setTimeout(function(){if(state==="over")$("endScreen").classList.remove("hidden");},won?900:600);
   updateHUD();
 }
 function toTitle(){
   if(gameMode==="versus"||inSetup())leaveAR();
+  $("againBtn").querySelector("span").textContent="Play again";
+  if(gameMode==="match"){
+    if(mp.isHost)mpBroadcast({t:"arenaExit"});
+    if(mp.conn?.pc)mp.conn.pc.close();
+    for(const conn of Object.values(mp.conns))conn.pc?.close();
+    destroyPeer();mp.mode="";mp.isHost=false;mp.conn=null;mp.conns={};resetAR();pickUI();
+    mpStatus("Create a room or join a friend for a free-for-all.");
+  }
   if(state==="playing"||state==="paused")statsRecordResult(false);
   state="title";endless=false;firing=false;gameMode="survival";mp.started=false;
   if(typeof closeSideMenu==="function")closeSideMenu(false);
   $("gunScreen").classList.add("hidden");updateReloadRing(null);
   closeVersusSetup();stopMarker();
-  stopMarker();
   clearEnemies();clearParticipants();clearPickups();clearProjectiles();clearEnemyShots();
   playerPos.set(0,1.6,0);
   if(renderer)renderer.domElement.style.visibility="hidden";
@@ -3090,8 +3102,8 @@ function bindInput(){
     else if(state==="paused")$("pauseScreen").classList.remove("hidden");
   });
   $("resumeBtn").addEventListener("click",resumeGame);
-  $("restartBtn").addEventListener("click",function(){if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
-  $("againBtn").addEventListener("click",function(){if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
+  $("restartBtn").addEventListener("click",function(){if(gameMode==="match")return;if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
+  $("againBtn").addEventListener("click",function(){if(gameMode==="match"){if(mp.isHost)hostStartMatch();else toTitle();return}if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("endlessBtn").addEventListener("click",function(){
     endless=true;state="playing";
     $("endScreen").classList.add("hidden");
@@ -3112,6 +3124,7 @@ function bindInput(){
   });
   function toggleCameraAR(){
     audioInit();
+    if(gameMode==="match")return;
     if(arMode&&camState==="live"){
       stopCamera();setARMode(false);banner("ARENA MODE","Camera off");
     }else{
@@ -3353,7 +3366,8 @@ function drawRadar(){
     var rel2=bearing2-camYaw;
     var dist2=Math.hypot(pt.pos.x-playerPos.x,pt.pos.z-playerPos.z);
     var rr2=clamp(dist2/42,0.08,0.96)*(C-5);
-    g.fillStyle=pt.team==="cyan"?"#37d5ff":"#ff2d7e";
+    if(blocked(playerPos,pt.pos))return;
+    g.fillStyle="#ff546b";
     g.beginPath();g.arc(C+Math.sin(rel2)*rr2,C-Math.cos(rel2)*rr2,3.6,0,TAU);g.fill();
   });
   enemies.forEach(function(e){
@@ -3632,7 +3646,7 @@ function frame(now){
         }
       }
       if(comboTimer>0){comboTimer-=dt;if(comboTimer<=0){combo=0;updateHUD();}}
-      if(gameMode!=="versus"&&shield<50&&timeAlive-lastHurt>5){
+      if(gameMode!=="versus"&&(gameMode!=="match"||mp.isHost)&&shield<50&&timeAlive-lastHurt>5){
         shield=Math.min(50,shield+dt*9);
         if(Math.floor(shield)!==Math.floor(shield-dt*9))updateHUD();
       }
@@ -3643,7 +3657,8 @@ function frame(now){
       if(gameMode!=="versus"&&rayLockTimer<=0){
         rayLockTimer=0.07;
         raycaster.setFromCamera(aimNDC,camera);raycaster.far=160;
-        $("cross").classList.toggle("lock",raycaster.intersectObjects(hitMeshes,false).length>0);
+        const first=raycaster.intersectObjects(gameMode==="match"?participantHitMeshes().concat(coverMesh):hitMeshes,false)[0];
+        $("cross").classList.toggle("lock",!!first&&first.object!==coverMesh);
       }
       frame._radar=(frame._radar||0)+1;
       if(gameMode!=="versus"&&frame._radar%2===0)drawRadar();
@@ -3725,11 +3740,157 @@ var WEAPONS=[
 ];
 var curWeapon=1,weaponAmmo=[12,30,6],selectedGun=1;
 var reloadTotal=0,reloadEmpty=false;
-var participants=[],teamScores={cyan:0,magenta:0},roundWins={cyan:0,magenta:0};
-var pickups=[],projectiles=[],zoneMesh=null,zoneTick=0,pickupTimer=10,roundResetT=0;
+var participants=[],pickups=[],projectiles=[],pickupTimer=10;
 var aiSkill=0.34,lastCountSec=99,feedSeq=0;
 var AI_NAMES=["Vex","Nova","Orion","Pixel","Juno","Koda","Rhea","Bolt","Mira","Sable"];
-var SPAWNS=[[0,20],[17,12],[20,-8],[8,-19],[-9,-19],[-20,-7],[-17,12],[0,-22],[22,6],[-22,6],[12,18],[-12,18]];
+// Virtual arena: identical geometry on host and clients. Order separates
+// early arrivals even in two- and four-player rooms.
+const SPAWNS=[0,8,4,12,2,10,6,14,1,9,5,13,3,11,7,15].map(i=>
+  [Math.sin(i*Math.PI/8)*29,Math.cos(i*Math.PI/8)*29]);
+const BODY=.65, WALL_H=3.25;
+const walls=[];
+for(let i=0;i<4;i++){
+  const c=[1,0,-1,0][i],s=[0,1,0,-1][i];
+  for(const [x,z,w,d] of [[-3.7,21,6,1.4],[10,21,1.5,6],[16,16,5,2],
+    [-6,13,7,1.6],[6,10,1.5,6],[-1,5,6,1.4]]){
+    walls.push({x:x*c-z*s,z:x*s+z*c,hx:(c?w:d)/2,hz:(c?d:w)/2});
+  }
+}
+let coverGroup,coverMesh;
+function buildCover(){
+  if(coverGroup){coverGroup.visible=true;return}
+  coverGroup=new THREE.Group();
+  scene.add(coverGroup);
+  const cube=new THREE.BoxGeometry(1,1,1),m=new THREE.Matrix4();
+  function layer(y,h,pad,mat){
+    const mesh=new THREE.InstancedMesh(cube,mat,walls.length);
+    walls.forEach(({x,z,hx,hz},i)=>{
+      m.makeScale(2*hx+pad,h,2*hz+pad).setPosition(x,y,z);
+      mesh.setMatrixAt(i,m);
+    });
+    coverGroup.add(mesh);
+    return mesh;
+  }
+  coverMesh=layer(WALL_H/2,WALL_H,0,new THREE.MeshStandardMaterial({
+    color:0x294263,emissive:0x0c192c,metalness:.32,roughness:.62}));
+  const trim=new THREE.MeshBasicMaterial({color:0x53edff});
+  layer(WALL_H-.22,.08,.03,trim);
+  layer(.32,.035,.03,trim);
+  layer(.13,.26,.12,new THREE.MeshBasicMaterial({color:0x0c172b}));
+  coverGroup.updateMatrixWorld(true);
+}
+// Clip the segment to each wall's horizontal bounds. Use the height
+// interval too for grenades that can travel over a wall.
+function blocked(a,b,pad=0,ay=1.5,by=1.5){
+  const dx=b.x-a.x,dz=b.z-a.z;
+  for(const w of walls){
+    const x=w.x-a.x,z=w.z-a.z,hx=w.hx+pad,hz=w.hz+pad;
+    let enter=0,exit=1;
+    if(dx===0){if(Math.abs(x)>hx)continue}
+    else{
+      const u=(x-hx)/dx,v=(x+hx)/dx;
+      enter=Math.max(enter,Math.min(u,v));exit=Math.min(exit,Math.max(u,v));
+      if(enter>exit)continue;
+    }
+    if(dz===0){if(Math.abs(z)>hz)continue}
+    else{
+      const u=(z-hz)/dz,v=(z+hz)/dz;
+      enter=Math.max(enter,Math.min(u,v));exit=Math.min(exit,Math.max(u,v));
+      if(enter>exit)continue;
+    }
+    if(ay+(by-ay)*(by>ay?enter:exit)<=WALL_H)return true;
+  }
+  return false;
+}
+function moveInArena(pos,dx,dz){
+  // Resolve each axis so movement along the face stays responsive.
+  const next={x:pos.x+dx,z:pos.z};
+  if(!blocked(pos,next,BODY))pos.x=next.x;
+  next.x=pos.x;next.z+=dz;
+  if(!blocked(pos,next,BODY))pos.z=next.z;
+  const r=Math.hypot(pos.x,pos.z);
+  if(r>35){pos.x*=35/r;pos.z*=35/r}
+}
+function bounceCover(pos,vel,r){
+  if(pos.y>WALL_H+r)return 0;
+  for(const w of walls){
+    const x=pos.x-w.x,z=pos.z-w.z;
+    const px=w.hx+r-Math.abs(x),pz=w.hz+r-Math.abs(z),py=WALL_H+r-pos.y;
+    if(px<=0||pz<=0)continue;
+    const axis=py<Math.min(px,pz)?"y":px<pz?"x":"z";
+    const sign=axis==="y"?1:Math.sign(axis==="x"?x:z)||1;
+    pos[axis]+=sign*Math.min(px,py,pz);
+    const impact=-sign*vel[axis];
+    if(impact>0){vel[axis]*=-.45;return impact}
+  }
+  return 0;
+}
+// Route bots to visible corners, favouring flanking lanes. Re-evaluate
+// only a few times per second, even on fast phones.
+function botWaypoint(p,goal,hiding){
+  let best=null,cost=Infinity;
+  for(const w of walls)for(const sx of [-1,1])for(const sz of [-1,1]){
+    const q={x:w.x+sx*(w.hx+.95),z:w.z+sz*(w.hz+.95)};
+    const walk=Math.hypot(p.pos.x-q.x,p.pos.z-q.z);
+    if(walk<.45||walk>19||blocked(p.pos,q,BODY))continue;
+    const hidden=blocked(q,goal);
+    const score=walk+(hiding?(hidden?0:30):Math.hypot(goal.x-q.x,goal.z-q.z)+(hidden?6:0))+
+      (p.lastCorner&&p.lastCorner.x===q.x&&p.lastCorner.z===q.z?9:0);
+    if(score<cost){cost=score;best=q}
+  }
+  return best;
+}
+function updateBot(p,dt){
+  p.think-=dt;p.shootCd-=dt;
+  if(p.reload>0){
+    p.reload-=dt;
+    if(p.reload<=0){p.clip=6;p.think=0}
+  }
+  if(p.think<=0||!p.target?.alive){
+    p.think=rand(.24,.4);
+    let cost=Infinity;p.target=null;
+    for(const q of participants){
+      if(!q.alive||!isEnemyOf(p,q))continue;
+      const pos=q.isLocal?playerPos:q.pos;
+      const rank=Math.hypot(p.pos.x-pos.x,p.pos.z-pos.z)+(blocked(p.pos,pos)?45:0);
+      if(rank<cost){cost=rank;p.target=q}
+    }
+    if(!p.target)return;
+    const goal=p.target.isLocal?playerPos:p.target.pos;
+    const hidden=blocked(p.pos,goal);
+    if(p.corner&&Math.hypot(p.corner.x-p.pos.x,p.corner.z-p.pos.z)<.55){
+      p.lastCorner=p.corner;p.corner=null;
+    }
+    if(hidden===(p.reload>0))p.corner=null;
+    else if(!p.corner)p.corner=botWaypoint(p,goal,p.reload>0);
+  }
+  if(!p.target)return;
+  const target=p.target.isLocal?playerPos:p.target.pos;
+  const dx=target.x-p.pos.x,dz=target.z-p.pos.z,dist=Math.hypot(dx,dz)||.01;
+  p.yaw=Math.atan2(dx,dz);
+  const hidden=blocked(p.pos,target);
+  let vx=0,vz=0;
+  if(p.corner){
+    vx=p.corner.x-p.pos.x;vz=p.corner.z-p.pos.z;
+  }else if(!hidden&&p.reload<=0){
+    if(Math.random()<dt*.45)p.strafeDir*=-1;
+    const push=clamp((dist-12)/5,-1,1);
+    vx=dx*push-dz*p.strafeDir*.55;vz=dz*push+dx*p.strafeDir*.55;
+  }
+  const len=Math.hypot(vx,vz);
+  p.moving=len>.18;
+  if(p.moving)moveInArena(p.pos,vx/len*4.9*dt,vz/len*4.9*dt);
+  if(p.reload>0||p.shootCd>0||dist>38||blocked(p.pos,target))return;
+  const from=new THREE.Vector3(p.pos.x,1.42,p.pos.z);
+  const spread=Math.random()<aiSkill ? .23 : 1.85;
+  const to=new THREE.Vector3(target.x+rand(-spread,spread),rand(.95,1.8),target.z+rand(-spread,spread));
+  spawnEnemyShot(from,to,24,12,0xff546b,p);
+  mpBroadcast({t:"bolt",id:p.id,from:from.toArray(),to:to.toArray()});
+  burst(from,0xff546b,5,1.8,0);
+  p.shootCd=p.clip%3===1?rand(.8,1.2):.28;
+  if(--p.clip===0){p.reload=2.3;p.think=0;p.corner=null}
+}
+
 
 function switchWeapon(i){
   if(i===curWeapon||state!=="playing")return;
@@ -3838,11 +3999,12 @@ function buildAvatar(colorHex){
 function makeParticipant(cfg,spawnIdx){
   var av=buildAvatar(cfg.color||"#37d5ff");
   var sp=SPAWNS[spawnIdx%SPAWNS.length];
+
   av.group.position.set(sp[0],0,sp[1]);
   var label=nameSprite(cfg.name+(cfg.isAI?" [AI]":""),cfg.color||"#37d5ff");
   label.position.y=2.78;av.group.add(label);
   scene.add(av.group);
-  var p={id:cfg.id,name:cfg.name,team:cfg.team,color:cfg.color||"#37d5ff",
+  var p={id:cfg.id,name:cfg.name,label,think:0,clip:6,reload:0,color:cfg.color||"#37d5ff",
     isAI:!!cfg.isAI,remote:!!cfg.remote,isLocal:!!cfg.isLocal,
     avatar:av,group:av.group,hit:av.hit,hp:100,shield:50,alive:true,
     score:0,kills:0,deaths:0,assists:0,streak:0,respawnT:0,spawnIdx:spawnIdx,
@@ -3857,79 +4019,46 @@ function makeParticipant(cfg,spawnIdx){
 function clearParticipants(){
   participants.forEach(function(p){scene.remove(p.group);});
   participants=[];
-  if(zoneMesh)zoneMesh.visible=false;
+  if(coverGroup)coverGroup.visible=false;
+  if(worldGroup)worldGroup.children.forEach(o=>{if(o.userData.soloPillar)o.visible=true});
+  document.body.classList.remove("virtual");
 }
 function localParticipant(){return participants.filter(function(p){return p.isLocal;})[0]||null;}
 function participantHitMeshes(){
   if(gameMode!=="match")return [];
   return participants.filter(function(p){
-    return p.alive&&!p.isLocal&&(matchMode==="ffa"||p.team!==myTeam);
+    return p.alive&&!p.isLocal&&!blocked(playerPos,p.pos);
   }).map(function(p){return p.hit;});
 }
 function isEnemyOf(a,b){
-  if(!a||!b||a===b)return false;
-  if(matchMode==="ffa")return true;
-  return a.team!==b.team;
+  return !!a&&!!b&&a.id!==b.id;
 }
 function syncLocalRecord(){
   var lp=localParticipant();if(!lp)return;
   lp.hp=hp;lp.shield=shield;lp.score=score;lp.kills=kills;lp.deaths=deaths;lp.assists=assists;
   lp.alive=!localDead;lp.pos.set(playerPos.x,0,playerPos.z);
 }
-function buildZone(){
-  if(zoneMesh)return;
-  zoneMesh=new THREE.Group();
-  var ring=new THREE.Mesh(new THREE.TorusGeometry(6.5,0.12,10,64),new THREE.MeshBasicMaterial({color:0xffe95e}));
-  ring.rotation.x=Math.PI/2;ring.position.y=0.12;zoneMesh.add(ring);
-  var disc=new THREE.Mesh(new THREE.CircleGeometry(6.5,48),
-    new THREE.MeshBasicMaterial({color:0xffe95e,transparent:true,opacity:0.13,depthWrite:false}));
-  disc.rotation.x=-Math.PI/2;disc.position.y=0.06;zoneMesh.add(disc);
-  var beam=new THREE.Mesh(new THREE.CylinderGeometry(6.5,6.5,16,48,1,true),
-    new THREE.MeshBasicMaterial({color:0xffe95e,transparent:true,opacity:0.05,side:THREE.DoubleSide,depthWrite:false}));
-  beam.position.y=8;zoneMesh.add(beam);
-  zoneMesh.visible=false;scene.add(zoneMesh);
-}
 function setupMode(){
-  buildZone();
   $("connStatus").style.display=gameMode==="survival"?"none":"block";
   if(gameMode==="match")setupMatch();
   else if(gameMode==="versus")setupVersus();
-  else if(gameMode==="marker")setupMarker();
   else{$("connStatus").textContent="";}
 }
 function setupMatch(){
-  teamScores={cyan:0,magenta:0};roundWins={cyan:0,magenta:0};roundNum=1;roundResetT=0;
-  matchTimeLeft=matchMode==="elim"?300:180;
-  countdownT=3.2;lastCountSec=99;
-  var roster;
-  if(mp.started&&mp.roster.length){
-    roster=mp.roster;
-  }else{
-    roster=[{id:"local",name:myName,team:myTeam,color:myColor,isLocal:true}];
-    var aiCount=5;
-    for(var i=0;i<aiCount;i++){
-      var team;
-      if(matchMode==="ffa")team=i%2?"magenta":"cyan";
-      else{
-        var cyanN=roster.filter(function(r){return r.team==="cyan";}).length;
-        var magN=roster.filter(function(r){return r.team==="magenta";}).length;
-        team=cyanN<=magN?"cyan":"magenta";
-      }
-      roster.push({id:"ai"+i,name:AI_NAMES[i%AI_NAMES.length],team:team,
-        color:team==="cyan"?"#37d5ff":"#ff2d7e",isAI:true});
-    }
-  }
-  roster.forEach(function(r,i){makeParticipant(r,i);});
+  buildCover();
+  worldGroup.children.forEach(o=>{if(o.userData.soloPillar)o.visible=false});
+  document.body.classList.add("virtual");
+  matchTimeLeft=180;countdownT=3.2;lastCountSec=99;
+  mp.roster.forEach((r,i)=>makeParticipant({...r,color:r.id===mp.myId?"#53edff":"#ff546b"},i));
   var lp=localParticipant();
   if(lp){var sp=SPAWNS[lp.spawnIdx%SPAWNS.length];playerPos.set(sp[0],1.6,sp[1]);
     yaw=Math.atan2(sp[0],sp[1]);pitch=0;}
-  if(zoneMesh)zoneMesh.visible=(matchMode==="zone");
-  $("connStatus").textContent=mp.started?(mp.isHost?"HOST · ":"CONNECTED · ")+participants.length+" PLAYERS":"AI MATCH · 6 COMBATANTS";
-  banner(matchMode==="ffa"?"FREE-FOR-ALL":matchMode==="elim"?"ELIMINATION":matchMode==="zone"?"CAPTURE THE ZONE":"TEAM DEATHMATCH",
-    mp.started?"Real players + AI fill":"You vs 5 AI opponents");
+  $("connStatus").textContent=(mp.isHost?"HOST · ":"CONNECTED · ")+participants.length+" PLAYERS";
+  banner("FREE-FOR-ALL","First to 12 · Use cover to reload");
   updateHUD();
 }
 function shootParticipant(target,hitP,W){
+  if(blocked(playerPos,target.pos))return;
   var crit=hitP&&hitP.y>1.62;
   var dmg=W.dmg*(crit?1.6:1)*(damageT>0?2:1);
   hits++;
@@ -3973,7 +4102,6 @@ function killParticipant(target,attacker){
   if(assistP){assistP.assists++;assistP.score+=40;if(assistP.isLocal){assists++;score+=40;addFeed("Assist +40","#ffe95e");}}
   if(attacker){
     attacker.kills++;attacker.streak++;attacker.score+=100;
-    if(matchMode!=="ffa"&&teamScores[attacker.team]!==undefined&&matchMode!=="zone")teamScores[attacker.team]++;
     if(attacker.isLocal){
       kills=attacker.kills;score=attacker.score;streak=attacker.streak;
       combo++;comboTimer=3;bestCombo=Math.max(bestCombo,combo);
@@ -3987,10 +4115,9 @@ function killParticipant(target,attacker){
     }
   }
   var line=(attacker?attacker.name+(attacker.isAI?" [AI]":""):"The arena")+" ▸ "+target.name+(target.isAI?" [AI]":"");
-  addFeed(line,target.team==="cyan"?"#37d5ff":"#ff2d7e");
+  addFeed(line,attacker?.isLocal?"#53edff":"#ff546b");
   if(mp.started&&mp.isHost)mpBroadcast({t:"feed",text:line});
-  if(matchMode==="elim"){checkEliminationEnd();}
-  else target.respawnT=3;
+  target.respawnT=3;
   checkMatchScoreLimit();
   updateHUD();
 }
@@ -4005,20 +4132,19 @@ function localDeath(attacker){
   if(assistP){assistP.assists++;assistP.score+=40;}
   if(attacker){
     attacker.kills++;attacker.streak++;attacker.score+=100;
-    if(matchMode!=="ffa"&&matchMode!=="zone"&&teamScores[attacker.team]!==undefined)teamScores[attacker.team]++;
     addFeed(attacker.name+(attacker.isAI?" [AI]":"")+" ▸ "+myName,"#ff2d55");
     if(mp.started&&mp.isHost)mpBroadcast({t:"feed",text:attacker.name+" ▸ "+myName});
   }
   banner("ELIMINATED",attacker?"By "+attacker.name+(attacker.isAI?" [AI]":""):"");
   aiSkill=clamp(aiSkill-0.02,0.2,0.52);
-  if(matchMode==="elim"){respawnT=999;checkEliminationEnd();}
-  else respawnT=3;
+  respawnT=3;
   checkMatchScoreLimit();
   updateHUD();
 }
 function respawnParticipant(p){
   var sp=SPAWNS[p.spawnIdx%SPAWNS.length];
   p.hp=100;p.shield=50;p.alive=true;p.lastDamager=null;
+  p.clip=6;p.reload=0;p.think=0;p.corner=null;p.target=null;p.shootCd=1;
   p.pos.set(sp[0],0,sp[1]);p.targetPos.copy(p.pos);
   p.group.visible=!p.isLocal;
   updateParticipantBar(p);
@@ -4037,60 +4163,24 @@ function respawnLocal(){
   banner("BACK IN","Go get them");
   updateHUD();
 }
-function checkEliminationEnd(){
-  if(roundResetT>0||state!=="playing")return;
-  var alive=participants.filter(function(p){return p.alive;});
-  var winnerTeam=null,winner=null;
-  if(matchMode==="ffa"){
-    if(alive.length<=1){winner=alive[0]||null;winnerTeam=winner?winner.team:null;}
-    else return;
-  }else{
-    var cyanAlive=alive.some(function(p){return p.team==="cyan";});
-    var magAlive=alive.some(function(p){return p.team==="magenta";});
-    if(cyanAlive&&magAlive)return;
-    winnerTeam=cyanAlive?"cyan":(magAlive?"magenta":null);
-  }
-  if(winnerTeam&&roundWins[winnerTeam]!==undefined)roundWins[winnerTeam]++;
-  teamScores.cyan=roundWins.cyan;teamScores.magenta=roundWins.magenta;
-  banner(winnerTeam?(winnerTeam.toUpperCase()+" TAKES THE ROUND"):"ROUND DRAW",
-    "Rounds  Cyan "+roundWins.cyan+" — "+roundWins.magenta+" Magenta");
-  sfx.wave();
-  if(roundWins.cyan>=3||roundWins.magenta>=3){endMatch();return;}
-  roundResetT=3.5;
-}
-function resetRound(){
-  roundNum++;roundResetT=0;countdownT=2.2;lastCountSec=99;
-  participants.forEach(function(p){respawnParticipant(p);});
-  hp=100;shield=50;localDead=false;gun.visible=true;
-  var lp=localParticipant();
-  var sp=SPAWNS[(lp?lp.spawnIdx:0)%SPAWNS.length];
-  playerPos.set(sp[0],1.6,sp[1]);yaw=Math.atan2(sp[0],sp[1]);
-  banner("ROUND "+roundNum,"First team to 3 rounds");
-  updateHUD();
-}
+function rankPlayers(a,b){return b.kills-a.kills||b.score-a.score||a.deaths-b.deaths}
 function checkMatchScoreLimit(){
   if(state!=="playing"||gameMode!=="match")return;
-  if(matchMode==="tdm"&&(teamScores.cyan>=15||teamScores.magenta>=15))endMatch();
-  else if(matchMode==="ffa"&&participants.some(function(p){return p.kills>=12;}))endMatch();
-  else if(matchMode==="zone"&&(teamScores.cyan>=100||teamScores.magenta>=100))endMatch();
+  if(mp.isHost&&participants.some(p=>p.kills>=12))endMatch();
 }
 function endMatch(){
   if(state!=="playing")return;
   syncLocalRecord();
-  var won=false,detail="";
-  if(matchMode==="ffa"){
-    var sorted=participants.slice().sort(function(a,b){return b.kills-a.kills||b.score-a.score;});
-    won=sorted[0]&&sorted[0].isLocal;
-    detail=won?"Top of the free-for-all. Champion.":"Winner: "+(sorted[0]?sorted[0].name+(sorted[0].isAI?" [AI]":""):"—")+" with "+(sorted[0]?sorted[0].kills:0)+" eliminations.";
-  }else{
-    var mine=teamScores[myTeam],theirs=teamScores[myTeam==="cyan"?"magenta":"cyan"];
-    won=mine>theirs;
-    detail="Final score — Cyan "+teamScores.cyan+" : "+teamScores.magenta+" Magenta."+(mine===theirs?" A dead heat.":"");
-  }
-  if(mp.started&&mp.isHost)mpBroadcast({t:"matchEnd"});
+  const sorted=participants.slice().sort(rankPlayers);
+  const draw=sorted.length>1&&rankPlayers(sorted[0],sorted[1])===0;
+  const won=!draw&&sorted[0]?.isLocal;
+  const detail=draw?"Tied at "+sorted[0].kills+" eliminations.":(won?"You win":sorted[0].name+" wins")+" with "+sorted[0].kills+" eliminations.";
+  if(mp.isHost){mpBroadcastSnapshot();mpBroadcast({t:"matchEnd"})}
+  mp.started=false;
+  $("againBtn").querySelector("span").textContent=mp.isHost?"Rematch":"Leave room";
   gameOver(won);
-  $("endKicker").textContent=won?"Victory":"Defeat";
-  $("endTitle").innerHTML=won?"VICTORY":"DEFEAT";
+  $("endKicker").textContent=draw?"Draw":won?"Victory":"Defeat";
+  $("endTitle").innerHTML=draw?"DRAW":won?"VICTORY":"DEFEAT";
   $("endTag").textContent=detail;
   $("stWave").textContent=deaths;
   var lbl=$("stWave").parentNode.querySelector("span");if(lbl)lbl.textContent="Deaths";
@@ -4100,7 +4190,7 @@ function renderLeaderboard(){
   var el=$("leaderboard");if(!el)return;
   if(gameMode!=="match"||!participants.length){el.innerHTML="";return;}
   syncLocalRecord();
-  var sorted=participants.slice().sort(function(a,b){return b.score-a.score||b.kills-a.kills;});
+  var sorted=participants.slice().sort(rankPlayers);
   el.innerHTML="<div style='letter-spacing:.3em;font-size:11px;color:#8fd8f2'>FINAL RANKINGS</div>"+
     sorted.map(function(p,i){
       return "<div class='"+(p.isLocal?"me":"")+"'>"+(i+1)+". "+escapeHtml(p.name)+(p.isAI?" [AI]":"")+
@@ -4114,28 +4204,18 @@ function toggleLeaderboard(){
   }
   if(gameMode!=="match")return;
   syncLocalRecord();
-  participants.slice().sort(function(a,b){return b.score-a.score;}).slice(0,6).forEach(function(p,i){
+  participants.slice().sort(rankPlayers).slice(0,6).forEach(function(p,i){
     addFeed((i+1)+". "+p.name+(p.isAI?" [AI]":"")+" · "+p.kills+" elim · "+fmt(p.score),"#ffe95e");
   });
 }
 
 /* ---------- AI opponents & participant animation ---------- */
-function nearestEnemy(p){
-  var best=null,bd=1e9;
-  participants.forEach(function(q){
-    if(!q.alive||!isEnemyOf(p,q))return;
-    var qp=q.isLocal?playerPos:q.pos;
-    var d=Math.hypot(qp.x-p.pos.x,qp.z-p.pos.z);
-    if(d<bd){bd=d;best=q;}
-  });
-  return {target:best,dist:bd};
-}
 function updateParticipants(dt,t){
   var simulateAI=state==="playing"&&countdownT<=0&&!(mp.started&&!mp.isHost);
   participants.forEach(function(p){
     if(p.isLocal)return;
     if(!p.alive){
-      if(state==="playing"&&matchMode!=="elim"&&simulateAI){
+      if(!p.disconnected&&simulateAI){
         p.respawnT-=dt;if(p.respawnT<=0)respawnParticipant(p);
       }
       return;
@@ -4145,47 +4225,9 @@ function updateParticipants(dt,t){
       p.pos.lerp(p.targetPos,Math.min(1,dt*9));
       p.moving=p.pos.distanceTo(p.targetPos)>0.15?1:0;
     }
-    if(p.isAI&&simulateAI){
-      var found=nearestEnemy(p),target=found.target;
-      var goal=null,desired=13;
-      if(matchMode==="zone"&&Math.random()<0.999){
-        var inZone=Math.hypot(p.pos.x,p.pos.z)<4.5;
-        if(!inZone){goal={x:0,z:0};desired=0;}
-      }
-      if(!goal&&target){
-        var tp=target.isLocal?playerPos:target.pos;
-        goal={x:tp.x,z:tp.z};
-      }
-      if(goal){
-        var dx=goal.x-p.pos.x,dz=goal.z-p.pos.z,dist=Math.hypot(dx,dz)||0.001;
-        var moveX=0,moveZ=0,speed=4.6+Math.min(wave,5)*0.15;
-        if(dist>desired+1.5){moveX=dx/dist;moveZ=dz/dist;}
-        else if(dist<desired-3&&desired>0){moveX=-dx/dist*0.7;moveZ=-dz/dist*0.7;}
-        // strafe weave
-        moveX+=(-dz/dist)*p.strafeDir*0.55;moveZ+=(dx/dist)*p.strafeDir*0.55;
-        if(Math.random()<dt*0.35)p.strafeDir*=-1;
-        var ml=Math.hypot(moveX,moveZ)||1;
-        p.pos.x+=moveX/ml*speed*dt;p.pos.z+=moveZ/ml*speed*dt;
-        var rr=Math.hypot(p.pos.x,p.pos.z);
-        if(rr>35){p.pos.x*=35/rr;p.pos.z*=35/rr;}
-        p.moving=1;
-        p.yaw=Math.atan2(dx,dz);
-      }
-      // shooting
-      p.shootCd-=dt;
-      if(target&&found.dist<40&&p.shootCd<=0){
-        p.shootCd=rand(0.75,1.55)/(0.7+aiSkill);
-        var tp2=target.isLocal?playerPos:target.pos;
-        var from=new THREE.Vector3(p.pos.x,1.42,p.pos.z);
-        var hitChance=clamp(aiSkill*(1-found.dist/70)+(target.isLocal?0:0.12),0.05,0.62);
-        var willHit=Math.random()<hitChance;
-        var to=new THREE.Vector3(tp2.x+rand(-1,1)*(willHit?0.3:2.6),
-          willHit?rand(1.15,1.7):rand(0.4,2.6),tp2.z+rand(-1,1)*(willHit?0.3:2.6));
-        spawnEnemyShot(from,to,rand(15,19),Math.round(rand(7,12)),
-          p.team==="cyan"?0x53e6ff:0xff2d7e,p);
-        burst(from,p.team==="cyan"?0x53e6ff:0xff2d7e,6,1.8,0);
-      }
-    }
+    if(p.isAI&&simulateAI)updateBot(p,dt);
+    const visible=!blocked(playerPos,p.pos);
+    p.label.visible=p.avatar.barBg.visible=p.avatar.barFg.visible=visible;
     // animation
     p.walkPhase+=dt*(p.moving?9:2);
     var swing=p.moving?Math.sin(p.walkPhase)*0.55:Math.sin(t*1.6+p.phase)*0.05;
@@ -4199,10 +4241,9 @@ function updateParticipants(dt,t){
       p.flash=Math.max(0,p.flash-dt*7);
       p.avatar.mats.forEach(function(m){m.emissive.setRGB(p.flash*0.85,p.flash*0.22,p.flash*0.22);});
     }
-    if(p.shield<50&&timeAlive-p.lastDamageAt>6)p.shield=Math.min(50,p.shield+dt*8);
+    if(mp.isHost&&p.shield<50&&timeAlive-p.lastDamageAt>5)p.shield=Math.min(50,p.shield+dt*9);
     updateParticipantBar(p);
   });
-  // radar dots for participants are drawn in drawRadar via enemies list; add here visually through feed only
 }
 /* ---------- pickups ---------- */
 var PICKUP_TYPES=[
@@ -4252,7 +4293,7 @@ function collectPickup(pk){
 }
 function updatePickups(dt,t){
   pickupTimer-=dt;
-  if(pickupTimer<=0&&state==="playing"&&gameMode!=="marker"){
+  if(pickupTimer<=0&&state==="playing"&&gameMode==="survival"){
     pickupTimer=rand(13,20);
     if(pickups.length<3)spawnPickup();
   }
@@ -4360,6 +4401,7 @@ function stepGrenade(pos,vel,h){
       }
     }
   }
+  if(gameMode==="match")impact=Math.max(impact,bounceCover(pos,vel,r));
   // arena boundary wall
   var rr=Math.hypot(pos.x,pos.z),wall=44;
   if(rr>wall-r){
@@ -4371,7 +4413,7 @@ function stepGrenade(pos,vel,h){
       vel.x*=0.88;vel.z*=0.88;}
   }
   // holo pillars (8 around the arena)
-  if(!arMode)for(var k=0;k<8;k++){
+  if(!arMode&&gameMode!=="match")for(var k=0;k<8;k++){
     var a=(k/8)*TAU+0.39,px=Math.cos(a)*17,pz=Math.sin(a)*17;
     var dx=pos.x-px,dz=pos.z-pz,d2=dx*dx+dz*dz,minD=0.55+r;
     if(d2<minD*minD&&pos.y<9){
@@ -4454,11 +4496,19 @@ function explodeGrenade(pos,attacker,applyLocally){
     }
   });
   participants.slice().forEach(function(p){
-    if(!p.alive||p.isLocal)return;
-    if(attacker&&!isEnemyOf(attacker,p))return;
-    var d=Math.hypot(p.pos.x-pos.x,p.pos.z-pos.z);
-    if(d<R)applyDamage(p,130*Math.pow(1-d/R,1.6)+10,attacker,false);
+    if(!p.alive||!attacker||!isEnemyOf(attacker,p))return;
+    const at=p.isLocal?playerPos:p.pos;
+    const d=Math.hypot(at.x-pos.x,at.z-pos.z);
+    if(d<R&&!blocked(pos,at,0,pos.y))applyDamage(p,130*Math.pow(1-d/R,1.6)+10,attacker,false);
   });
+  if(gameMode==="match"){
+    if(attacker&&attacker.alive){
+      const at=attacker.isLocal?playerPos:attacker.pos;
+      const d=Math.hypot(at.x-pos.x,at.z-pos.z);
+      if(d<4.5&&!blocked(pos,at,0,pos.y))applyDamage(attacker,26*(1-d/4.5),null,false);
+    }
+    return;
+  }
   if(attacker&&attacker.isLocal&&distSelf<R){
     // blast push + self-damage only when genuinely close
     var push=1.9*(1-distSelf/R);
@@ -4517,14 +4567,11 @@ function updateProjectiles(dt){
     if(pr.fuse<=0){
       var pos=pr.mesh.position.clone();
       scene.remove(pr.mesh);projectiles.splice(j,1);
-      if(gameMode==="marker"){
+      if(mp.started&&!mp.isHost){
         explodeGrenade(pos,null,false);
-        if(markerConf>=0.5&&aimInMarker())markerHit(90);
-      }else if(mp.started&&!mp.isHost){
-        explodeGrenade(pos,null,false);
-        mpSend({t:"grenade",seq:++mp.seq,x:pos.x,z:pos.z});
+        mpSend({t:"grenade",seq:++mp.seq,x:pos.x,y:pos.y,z:pos.z});
       }else{
-        explodeGrenade(pos,localParticipant()||{isLocal:true,team:myTeam},true);
+        explodeGrenade(pos,localParticipant()||{isLocal:true},true);
         if(mp.started&&mp.isHost)mpBroadcastSnapshot();
       }
     }
@@ -4539,7 +4586,7 @@ function updateMovement(dt){
     stepT-=dt;
     if(stepT<=0){stepT=0.36;sfx.step(Math.abs(joyVec.y)>0.85);}
   }else stepT=0.1;
-  if(localDead||countdownT>0||gameMode==="marker")return;
+  if(localDead||countdownT>0)return;
   var f=0,r=0;
   if(keys.KeyW)f+=1;if(keys.KeyS)f-=1;
   if(keys.KeyD)r+=1;if(keys.KeyA)r-=1;
@@ -4549,9 +4596,10 @@ function updateMovement(dt){
   var heading=currentYaw();
   var sin=Math.sin(heading),cos=Math.cos(heading);
   // forward vector for heading: (sin, -cos); right: (cos, sin)
+  if(gameMode==="match")return moveInArena(playerPos,(sin*f+cos*r)*7.2*dt,(-cos*f+sin*r)*7.2*dt);
   playerPos.x+=(sin*f+cos*r)*7.2*dt;
   playerPos.z+=(-cos*f+sin*r)*7.2*dt;
-  var bound=gameMode==="match"?35:22;
+  var bound=22;
   var rr=Math.hypot(playerPos.x,playerPos.z);
   if(rr>bound){playerPos.x*=bound/rr;playerPos.z*=bound/rr;}
 }
@@ -4565,36 +4613,13 @@ function updateMatchLogic(dt){
     if(countdownT<=0){banner("GO!","");sfx.count(true);}
     return;
   }
-  if(roundResetT>0){
-    roundResetT-=dt;
-    if(roundResetT<=0)resetRound();
-    return;
-  }
   matchTimeLeft-=dt;
   var secLeft=Math.ceil(matchTimeLeft);
   if(secLeft<=10&&secLeft>=1&&secLeft!==lastCountSec){lastCountSec=secLeft;sfx.count(false);}
-  if(matchTimeLeft<=0){matchTimeLeft=0;endMatch();return;}
-  if(localDead&&matchMode!=="elim"){
+  if(matchTimeLeft<=0){matchTimeLeft=0;if(mp.isHost)endMatch();return}
+  if(localDead){
     respawnT-=dt;
-    if(respawnT<=0&&!(mp.started&&!mp.isHost))respawnLocal();
-    else if(respawnT<=0&&mp.started&&!mp.isHost)respawnLocal();
-  }
-  if(matchMode==="zone"&&(!mp.started||mp.isHost)){
-    zoneTick-=dt;
-    if(zoneTick<=0){
-      zoneTick=1;
-      var cyan=0,mag=0;
-      participants.forEach(function(p){
-        if(!p.alive)return;
-        var px=p.isLocal?playerPos.x:p.pos.x,pz=p.isLocal?playerPos.z:p.pos.z;
-        if(Math.hypot(px,pz)<6.5){if(p.team==="cyan")cyan++;else if(p.team==="magenta")mag++;}
-      });
-      if(cyan>mag)teamScores.cyan+=2;
-      else if(mag>cyan)teamScores.magenta+=2;
-      if(cyan||mag)updateHUD();
-      checkMatchScoreLimit();
-    }
-    if(zoneMesh)zoneMesh.rotation.y+=dt*0.25;
+    if(respawnT<=0&&mp.isHost)respawnLocal();
   }
   if(Math.floor(timeAlive*4)!==Math.floor((timeAlive-dt)*4))updateHUD();
   syncLocalRecord();
@@ -4626,205 +4651,15 @@ function updateExpansion(dt,t){
   if(grenadeCd>0)grenadeCd-=dt;
   if(rapidT>0)rapidT-=dt;
   if(damageT>0)damageT-=dt;
-  if(gameMode==="marker")updateMarker(dt);
-  
+
   mpTick(dt);
 }
 
-/* ---------- AR marker duel (on-device colour-marker detection) ---------- */
-var MARKER_PRESETS=[
-  {name:"MAGENTA",rgb:[235,40,150]},
-  {name:"CYAN",rgb:[30,200,235]},
-  {name:"ORANGE",rgb:[245,130,25]},
-  {name:"LIME",rgb:[140,235,40]}
-];
-var markerPreset=0,markerRGB=MARKER_PRESETS[0].rgb.slice();
-var markerTargetHp=300,markerStatus="Find the marker",markerConf=0,markerBoxPx=null,markerScanT=0,markerRejectT=0;
-var markerArea=0,markerLight=1;
-var markerCanvas=null,markerCtx=null;
-var poseModel=null,poseReady=false,poseBusy=false,poseLandmarks=null,poseAt=0,bodyBoxPx=null,poseFailed=false;
-function loadPoseModel(){
-  // Fully on-device marker detection: nothing is downloaded, no external model.
-  poseFailed=true;poseReady=false;
-}
-function setupMarker(){
-  loadPoseModel();
-  markerTargetHp=300;matchTimeLeft=90;markerConf=0;markerBoxPx=null;
-  markerStatus="Point camera at partner's "+MARKER_PRESETS[markerPreset].name+" marker";
-  $("connStatus").textContent="AR MARKER · ON-DEVICE DETECTION";
-  countdownT=0;
-  banner("MARKER DUEL","Hits count only on the detected marker");
-  updateHUD();
-}
+// Shared AR Versus scanner state
+var markerLight=1,markerCanvas=null,markerCtx=null;
 function stopMarker(){
-  markerConf=0;markerBoxPx=null;
   var b=$("markerBox");if(b)b.style.display="none";
   var g=$("versusGuide");if(g)g.style.display="none";
-}
-function markerShoot(W){
-  if(markerConf>=0.5&&aimInMarker()){
-    markerHit(W.dmg*W.pellets*(damageT>0?2:1));
-  }else{
-    if(timeAlive-markerRejectT>1.2){
-      markerRejectT=timeAlive;
-      addFeed(markerConf<0.5?"Shot rejected — no confident marker":"Shot rejected — crosshair off marker","#ffb02e");
-      metalClick(900,0.22);tone(300,195,0.11,"triangle",0.08);
-    }
-  }
-}
-function markerHit(dmg){
-  hits++;markerTargetHp-=dmg;score+=Math.round(dmg);
-  combo++;comboTimer=3;bestCombo=Math.max(bestCombo,combo);
-  sfx.hit();hitmarker(markerTargetHp<=0);
-  haptic(markerTargetHp<=0?[20,30,40]:16); // marker hit / kill confirm
-  var aimPx={x:(aimNDC.x*0.5+0.5)*window.innerWidth,y:(-aimNDC.y*0.5+0.5)*window.innerHeight};
-  var el=document.createElement("div");el.className="popup";el.textContent="HIT +"+Math.round(dmg);
-  el.style.left=aimPx.x+"px";el.style.top=aimPx.y+"px";el.style.fontSize="19px";
-  document.body.appendChild(el);setTimeout(function(){el.remove();},920);
-  if(markerTargetHp<=0){
-    markerTargetHp=0;score+=500;sfx.kill();
-    gameOver(true);
-    $("endKicker").textContent="Marker duel won";
-    $("endTitle").innerHTML="TARGET <em>DOWN</em>";
-    $("endTag").textContent="Clean, confident hits only — every rejected shot was the detector doing its job.";
-    stopMarker();
-  }
-  updateHUD();
-}
-function aimInMarker(){
-  if(!markerBoxPx)return false;
-  var ax=(aimNDC.x*0.5+0.5)*window.innerWidth,ay=(-aimNDC.y*0.5+0.5)*window.innerHeight;
-  if(bodyBoxPx){
-    return ax>=bodyBoxPx.x&&ax<=bodyBoxPx.x+bodyBoxPx.w&&ay>=bodyBoxPx.y&&ay<=bodyBoxPx.y+bodyBoxPx.h;
-  }
-  var b=markerBoxPx;
-  // body region: expand around the chest marker
-  var x0=b.x-b.w*0.75,x1=b.x+b.w*1.75,y0=b.y-b.h*0.7,y1=b.y+b.h*2.6;
-  return ax>=x0&&ax<=x1&&ay>=y0&&ay<=y1;
-}
-function updateMarker(dt){
-  matchTimeLeft-=dt;
-  if(matchTimeLeft<=0&&state==="playing"){
-    matchTimeLeft=0;gameOver(false);
-    $("endKicker").textContent="Time up";
-    $("endTag").textContent="The marker target survived with "+Math.ceil(markerTargetHp)+" hull. Brighter marker, better light, steadier aim.";
-    stopMarker();return;
-  }
-  markerScanT-=dt;
-  if(markerScanT>0)return;
-  markerScanT=0.12;
-  if(poseReady&&poseModel&&!poseBusy){
-    var v=$("cam");
-    if(v&&v.readyState>=2){
-      poseBusy=true;
-      try{
-        var pr=poseModel.send({image:v});
-        if(pr&&pr.catch)pr.catch(function(){poseBusy=false;});
-      }catch(e){poseBusy=false;}
-    }
-  }
-  scanMarkerFrame();
-  if(Math.floor(timeAlive*2)!==Math.floor((timeAlive-dt)*2))updateHUD();
-}
-function scanMarkerFrame(){
-  var video=$("cam");
-  if(!video||video.readyState<2||!video.videoWidth){markerConf=0;markerStatus="Camera warming up…";return;}
-  if(!markerCanvas){
-    markerCanvas=document.createElement("canvas");markerCanvas.width=128;markerCanvas.height=96;
-    markerCtx=markerCanvas.getContext("2d",{willReadFrequently:true});
-  }
-  var W=128,H=96;
-  markerCtx.drawImage(video,0,0,W,H);
-  var data;
-  try{data=markerCtx.getImageData(0,0,W,H).data;}catch(e){markerConf=0;return;}
-  var tr=markerRGB[0],tg=markerRGB[1],tb=markerRGB[2];
-  var tSum=tr+tg+tb||1,tnr=tr/tSum,tng=tg/tSum,tnb=tb/tSum;
-  var count=0,minX=W,minY=H,maxX=-1,maxY=-1,sumX=0,sumY=0,lightSum=0;
-  for(var y=0;y<H;y++){
-    for(var x=0;x<W;x++){
-      var i=(y*W+x)*4,r=data[i],g=data[i+1],b=data[i+2];
-      if((x&3)===0&&(y&3)===0)lightSum+=(r+g+b)/3;
-      var mx=Math.max(r,g,b),mn=Math.min(r,g,b);
-      if(mx<70||mx-mn<45)continue; // need bright + saturated
-      var sum=r+g+b||1;
-      var dr=r/sum-tnr,dg=g/sum-tng,db=b/sum-tnb;
-      if(dr*dr+dg*dg+db*db<0.012){
-        count++;sumX+=x;sumY+=y;
-        if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
-      }
-    }
-  }
-  markerLight=clamp((lightSum/((W/4)*(H/4)))/160,0,1);
-  markerArea=count/(W*H);
-  var box=$("markerBox");
-  if(count<36||maxX<0){
-    markerConf=0;markerBoxPx=null;box.style.display="none";
-    markerStatus="No confident marker — rejected";
-    return;
-  }
-  var bw=maxX-minX+1,bh=maxY-minY+1;
-  var density=count/(bw*bh);
-  var areaFrac=count/(W*H);
-  markerConf=clamp(Math.min(areaFrac/0.012,1)*0.6+clamp(density/0.55,0,1)*0.4,0,1);
-  if(density<0.16)markerConf*=0.45; // scattered colour noise, not a marker
-  // map frame coords to screen (video is object-fit: cover)
-  var vw=video.videoWidth,vh=video.videoHeight,sw=window.innerWidth,sh=window.innerHeight;
-  var scale=Math.max(sw/vw,sh/vh),dw=vw*scale,dh=vh*scale,ox=(sw-dw)/2,oy=(sh-dh)/2;
-  markerBoxPx={x:ox+(minX/W)*dw,y:oy+(minY/H)*dh,w:(bw/W)*dw,h:(bh/H)*dh};
-  // body-region gate: marker must sit on a detected person
-  bodyBoxPx=null;
-  if(poseLandmarks&&performance.now()-poseAt<900){
-    var lx0=1,ly0=1,lx1=0,ly1=0,ln=0;
-    poseLandmarks.forEach(function(lm){
-      if(lm.visibility!==undefined&&lm.visibility<0.45)return;
-      lx0=Math.min(lx0,lm.x);ly0=Math.min(ly0,lm.y);
-      lx1=Math.max(lx1,lm.x);ly1=Math.max(ly1,lm.y);ln++;
-    });
-    if(ln>=8&&lx1>lx0&&ly1>ly0){
-      bodyBoxPx={x:ox+lx0*dw,y:oy+ly0*dh,w:(lx1-lx0)*dw,h:(ly1-ly0)*dh};
-      var mcx=markerBoxPx.x+markerBoxPx.w/2,mcy=markerBoxPx.y+markerBoxPx.h/2;
-      var onBody=mcx>=bodyBoxPx.x-bodyBoxPx.w*0.15&&mcx<=bodyBoxPx.x+bodyBoxPx.w*1.15&&
-                 mcy>=bodyBoxPx.y-bodyBoxPx.h*0.1&&mcy<=bodyBoxPx.y+bodyBoxPx.h*1.1;
-      if(!onBody){
-        markerConf*=0.3;
-        markerStatus="Marker not on a detected participant — rejected";
-      }
-    }
-  }
-  if(markerConf>=0.5){
-    box.style.display="block";
-    box.style.left=markerBoxPx.x+"px";box.style.top=markerBoxPx.y+"px";
-    box.style.width=markerBoxPx.w+"px";box.style.height=markerBoxPx.h+"px";
-    {
-      $("markerHp").style.display="none";
-      $("markerLabel").textContent="PARTICIPANT MARKER "+Math.round(markerConf*100)+"%";
-      markerStatus="Marker locked (on-device marker-region mode) · "+Math.round(markerConf*100)+"% confidence";
-    }
-  }else{
-    box.style.display="none";
-    markerStatus="Marker uncertain ("+Math.round(markerConf*100)+"%) — hits rejected";
-  }
-}
-function calibrateMarkerColour(){
-  if(gameMode==="versus"){banner("Calibration",calibrateLive());return}
-  var video=$("cam");
-  if(!video||video.readyState<2){banner("NO CAMERA","Start AR Marker Duel first");return;}
-  if(!markerCanvas){
-    markerCanvas=document.createElement("canvas");markerCanvas.width=128;markerCanvas.height=96;
-    markerCtx=markerCanvas.getContext("2d",{willReadFrequently:true});
-  }
-  markerCtx.drawImage(video,0,0,128,96);
-  var data=markerCtx.getImageData(44,33,40,30).data;
-  var r=0,g=0,b=0,n=0;
-  for(var i=0;i<data.length;i+=4){
-    var mx=Math.max(data[i],data[i+1],data[i+2]),mn=Math.min(data[i],data[i+1],data[i+2]);
-    if(mx-mn<35)continue;
-    r+=data[i];g+=data[i+1];b+=data[i+2];n++;
-  }
-  if(n<40){banner("TOO DULL","Centre a bright marker and retry");return;}
-  markerRGB=[Math.round(r/n),Math.round(g/n),Math.round(b/n)];
-  banner("MARKER CALIBRATED","Sampled RGB "+markerRGB.join(", "));
-  addFeed("Marker colour sampled on-device","#37ffa8");
 }
 
 // One pass per new camera frame. Each opponent wears a distinct marker.
@@ -4924,14 +4759,13 @@ function aimed(strict){
   return pick;
 }
 function clearLock(){
-  locks=[];lastScan=-Infinity;markerConf=0;markerBoxPx=null;
+  locks=[];lastScan=-Infinity;
   $("markerBox").style.display="none";$("cross").classList.remove("lock");
 }
 function drawLock(){
   const on=aimed(true),o=on||aimed(false);
   if(!o){clearLock();return}
   const b=o.b,p=o.p,box=$("markerBox");
-  markerConf=o.conf;markerBoxPx=b;
   Object.assign(box.style,{display:"block",left:b.x+"px",top:b.y+"px",width:b.w+"px",height:b.h+"px",borderColor:on?"#b6ff36":paints[p.slot][1]});
   $("markerHp").style.display="block";
   $("markerHpFill").style.width=(p.hp+p.shield)/1.5+"%";
@@ -5012,7 +4846,6 @@ const reconnectKeys=new Map();
 const me=()=>round&&round.players.find(p=>p.id===mp.myId);
 function foes(p,q){return p.id!==q.id&&(!["teams","infection"].includes(round.rule)||p.side!==q.side)}
 function enemiesAR(){const self=me();return round.players.filter(p=>foes(self,p)&&!p.dead&&!p.offline)}
-function teamColourCss(t){return t==="cyan"?"#37d5ff":"#ff2d7e"}
 function inSetup(){return !$("versusSetup").classList.contains("hidden")}
 function slotOf(r){return Number.isInteger(r.slot)?r.slot:mp.roster.indexOf(r)}
 function mySlot(){return slotOf(mp.roster.find(r=>r.id===mp.myId)||{slot:0})}
@@ -5105,7 +4938,7 @@ function hostStartVersus(){
   const players=mp.roster.map((r,i)=>({id:r.id,slot:r.slot,name:r.name,side:selectedRule==="infection"?+(i===0):i%2,
     hp:100,shield:50,k:0,d:0,seq:0,dead:false,back:0,regen:0,streak:0,last:-10000}));
   const key=Math.random().toString(36).slice(2);
-  const message={t:"start",kind:"versus",mode:matchMode,roster:mp.roster,rule:selectedRule,body,players,key,left:183200};
+  const message={t:"start",kind:"versus",roster:mp.roster,rule:selectedRule,body,players,key,left:183200};
   mpBroadcast(message);enterRound(message);
 }
 function enterRound(msg){
@@ -5127,7 +4960,7 @@ function setupVersus(){
   $("arShare").hidden=true;$("arShare").style.display="none";
   lastCountSec=99;lastVideo=-1;scanDue=0;slow=0;nextPing=0;lastGuide=0;
   snapAt=0;clearLock();tracks.fill(null);zoom=1;
-  countdownT=3.2;matchTimeLeft=180;markerRejectT=-2;markerStatus="";
+  countdownT=3.2;matchTimeLeft=180;
   palette(enemiesAR());
   setText("connStatus","LIVE");setText("versusGuide","");
   $("versusGuide").style.display="none";
@@ -5425,7 +5258,12 @@ function pickUI(){
   const local=roomKind==="versus";
   $("roomSec").classList.toggle("arena",!local);
   $("kindVersusBtn").classList.toggle("sel",local);$("kindArenaBtn").classList.toggle("sel",!local);
-  $("aiFillBtn").hidden=local;$("playVersusBtn").hidden=!local;
+  $("aiFillBtn").hidden=local||mp.mode==="guest";$("playVersusBtn").hidden=!local;
+  $("modeTitle").innerHTML=local?"AR<br>VERSUS":"VIRTUAL<br>MATCH";
+  setText("modeType",local?"Live camera battle":"Free-for-all");
+  setText("modeIntro",local?"Play laser tag with 2–8 players. One phone each. No install.":"Every player is an enemy. First to 12 eliminations wins. Take cover to reload.");
+  $("kindVersusBtn").setAttribute("aria-pressed",local);
+  $("kindArenaBtn").setAttribute("aria-pressed",!local);
   $("startMatchBtn").style.display=mp.isHost&&mp.mode==="host"?"flex":"none";
 }
 function showQR(code){
@@ -5443,7 +5281,7 @@ function bindVersusInput(){
     if(roomKind!==kind&&mp.mode&&roomKind==="versus")leaveAR();
     if(kind!==roomKind&&mp.mode){destroyPeer();resetAR();mp.mode=""}
     roomKind=kind;audioInit();sfx.ui();pickUI();
-    mpStatus(kind==="versus"?"One phone per player. Wear a bright patch in your assigned colour.":"Play remotely as avatars. Choose a mode in Match setup.");
+    mpStatus(kind==="versus"?"One phone per player. Wear a bright patch in your assigned colour.":"Free-for-all · 2–16 players · 3 minutes. Hide behind the barriers to reload.");
   }
   click("kindVersusBtn",()=>choose("versus"));click("kindArenaBtn",()=>choose("arena"));
   click("playVersusBtn",()=>{choose("versus");openVersusSetup()});
@@ -5501,13 +5339,11 @@ function renderRoster(){
   if(!mp.roster.length){el.innerHTML="";return;}
   el.innerHTML="<b>LOBBY · "+mp.roster.length+" player"+(mp.roster.length===1?"":"s")+"</b><br>"+
     mp.roster.map(function(r){
-      return "<span class='"+(r.team==="cyan"?"teamC":"teamM")+"'>●</span> "+escapeHtml(r.name)+
-        (r.isAI?" [AI]":"")+" · Team "+r.team+(r.id===mp.myId?" (you)":"");
+      return escapeHtml(r.name)+(r.isAI?" [AI]":"")+(r.id===mp.myId?" (you)":" · Enemy");
     }).join("<br>");
 }
 function readIdentity(){
   myName=($("playerName").value||"Pilot").trim().slice(0,14)||"Pilot";
-  matchMode=$("matchModeSel").value;
 }
 /* Cross-platform rooms: iPhone Safari <-> Android Chrome.
    Data-channel only (no media tracks), plain {type,sdp} descriptions,
@@ -5543,7 +5379,7 @@ function wireConnState(pc,label){
     var st=pc.connectionState||pc.iceConnectionState;
     if(st==="failed"||st==="disconnected"){
       if(mp.started)$("connStatus").textContent="LINK LOST — FRESH CODES TO REJOIN";
-      else mpStatus(label+" connection failed. Next steps: both phones on the same Wi-Fi, VPN off, then try the short room code again (or fresh long invite/reply codes — old long codes can't be reused). iPhone + Android mixed rooms work — this is a network path issue, not a platform issue. AI Match always works instantly.");
+      else mpStatus(label+" connection failed. Next steps: both phones on the same Wi-Fi, VPN off, then try the short room code again (or fresh long invite/reply codes — old long codes can't be reused). iPhone + Android mixed rooms work — this is a network path issue, not a platform issue. Solo arena always works instantly.");
     }else if(st==="connected"&&!mp.started){
       mpStatus(label+" linked directly phone-to-phone ✓");
     }
@@ -5578,13 +5414,14 @@ function setupHostLobby(){
   resetAR();
   mp.mode="host";mp.isHost=true;mp.myId="host";mp.started=false;
   mp.conns={};mp.pending=[];
-  mp.roster=[{id:"host",slot:0,name:myName,team:myTeam,color:myColor,isLocal:true}];
-  renderRoster();
+  mp.roster=[{id:"host",slot:0,name:myName,isLocal:true}];
+  pickUI();renderRoster();
   $("startMatchBtn").style.display="flex";
   updateGyroUI();
 }
 function setupGuestLobby(){
   resetAR();
+  pickUI();
   mp.mode="guest";mp.isHost=false;mp.started=false;
   mp.conns={};mp.pending=[];
   updateGyroUI();
@@ -5603,7 +5440,7 @@ function makeOffer(){
   readIdentity();audioInit();
   if(mpBusy){mpStatus("Still creating the last code — give it a few seconds.");return;}
   if(mp.mode!=="host")createRoom();
-  if(!window.RTCPeerConnection){mpStatus("WebRTC isn't available in this browser — try Safari on iPhone or Chrome on Android. AI Match still works instantly.");return;}
+  if(!window.RTCPeerConnection){mpStatus("WebRTC isn't available in this browser — try Safari on iPhone or Chrome on Android. Solo arena still works instantly.");return;}
   mpBusy=true;
   mpStatus("Creating invite code… (gathering connection paths, a few seconds)");
   var pc=new RTCPeerConnection(RTC_CFG);
@@ -5620,7 +5457,7 @@ function makeOffer(){
     mpStatus("Invite code ready below — SHARE or COPY it to your friend (iPhone or Android, same code). When they send a reply code back, paste it in the top box and tap 3 · CONNECT PLAYER.");
   }).catch(function(){
     mpBusy=false;
-    mpStatus("Couldn't create an invite code in this browser. Try Safari (iPhone) or Chrome (Android), or play AI Match — it always works instantly.");
+    mpStatus("Couldn't create an invite code in this browser. Try Safari (iPhone) or Chrome (Android), or play Solo arena — it always works instantly.");
   });
 }
 function hostWireConn(conn){
@@ -5637,7 +5474,7 @@ function hostWireConn(conn){
     if(id&&mp.conns[id]===conn){delete mp.conns[id];
       mp.roster=mp.roster.filter(function(r){return r.id!==id;});
       var pl=participants.filter(function(q){return q.id===id;})[0];
-      if(pl){pl.alive=false;pl.group.visible=false;addFeed(pl.name+" disconnected","#ffb02e");}
+      if(pl){pl.disconnected=true;pl.alive=false;pl.group.visible=false;addFeed(pl.name+" disconnected","#ffb02e");}
       renderRoster();mpBroadcast({t:"roster",roster:mp.roster});
       if(!mp.started)mpStatus("A player disconnected. They can rejoin with the same room code "+mp.code+" while you keep this page open — or create a fresh room.");
     }
@@ -5656,7 +5493,7 @@ function acceptAnswer(){
   conn.pc.setRemoteDescription(data.sdp).then(function(){
     $("signalIn").value="";
     setTimeout(function(){
-      if(!conn.open)mpStatus("Still connecting… same Wi-Fi works best; some mobile networks block direct connections. If it doesn't connect in ~15 seconds: both phones on the same Wi-Fi, VPN off, then exchange FRESH codes — or play AI Match.");
+      if(!conn.open)mpStatus("Still connecting… same Wi-Fi works best; some mobile networks block direct connections. If it doesn't connect in ~15 seconds: both phones on the same Wi-Fi, VPN off, then exchange FRESH codes — or play Solo arena.");
     },6000);
   }).catch(function(){
     mpStatus("That reply code was rejected — it may belong to an older invite. Create a fresh invite and exchange codes again.");
@@ -5666,16 +5503,16 @@ function hostOnData(conn,msg){
   if(msg&&arHost(conn,msg))return;
   if(!msg||!msg.t)return;
   if(msg.t==="hello"){
-    if(conn._playerId){conn.send({t:"welcome",yourId:conn._playerId,roster:mp.roster,mode:matchMode,code:mp.code,kind:roomKind});return;}
+    if(mp.started){conn.send({t:"arError",msg:"This match is underway. Join after the round."});return}
+    if(conn._playerId){conn.send({t:"welcome",yourId:conn._playerId,roster:mp.roster,mode:"ffa",code:mp.code,kind:roomKind});return;}
     if(mp.roster.length>=16){conn.send({t:"full"});return;}
     var id="p"+(mp.nextGuest++);
     conn._playerId=id;mp.conns[id]=conn;
-    var guestTeam=msg.team==="magenta"?"magenta":"cyan";
 
     var entry={id:id,name:String(msg.name||"Guest").slice(0,14),
-      team:guestTeam,color:teamColourCss(guestTeam),remote:true};
+      remote:true};
     mp.roster.push(entry);
-    conn.send({t:"welcome",yourId:id,roster:mp.roster,mode:matchMode,code:mp.code,kind:roomKind,yourTeam:guestTeam});
+    conn.send({t:"welcome",yourId:id,roster:mp.roster,mode:"ffa",code:mp.code,kind:roomKind});
     mpBroadcast({t:"roster",roster:mp.roster});
     renderRoster();
     mpStatus(entry.name+" joined. Start a virtual match when everyone is ready.");
@@ -5683,11 +5520,12 @@ function hostOnData(conn,msg){
   }
   var sender=participants.filter(function(p){return p.id===conn._playerId;})[0];
   if(msg.t==="ping"){conn.send({t:"pong",at:msg.at});return;}
-  if(!mp.started||!sender)return;
+  if(!mp.started||!sender||!sender.alive||countdownT>0||gameMode!=="match")return;
   if(msg.t==="move"){
     var nx=clamp(+msg.x||0,-35,35),nz=clamp(+msg.z||0,-35,35);
-    var step=Math.hypot(nx-sender.pos.x,nz-sender.pos.z);
-    if(step<4){sender.pos.x=nx;sender.pos.z=nz;sender.targetPos.set(nx,0,nz);}
+    const step=Math.hypot(nx-sender.pos.x,nz-sender.pos.z);
+    if(step<4&&Math.hypot(nx,nz)<=35.01&&!blocked(sender.pos,{x:nx,z:nz},BODY-.05)){sender.pos.x=nx;sender.pos.z=nz;sender.targetPos.set(nx,0,nz);}
+    else conn.send({t:"correct",x:sender.pos.x,z:sender.pos.z});
     sender.yaw=+msg.yaw||0;
     return;
   }
@@ -5702,7 +5540,7 @@ function hostOnData(conn,msg){
     var target=participants.filter(function(p){return p.id===msg.targetId;})[0];
     if(!target||!target.alive||!sender.alive||!isEnemyOf(sender,target))return;
     var tp=target.isLocal?playerPos:target.pos;
-    if(Math.hypot(tp.x-sender.pos.x,tp.z-sender.pos.z)>60)return;
+    if(Math.hypot(tp.x-sender.pos.x,tp.z-sender.pos.z)>70||blocked(sender.pos,tp))return;
     applyDamage(target,W.dmg*(msg.crit?1.6:1),sender,!!msg.crit);
     mpBroadcastSnapshot();
   }else if(msg.t==="grenade"){
@@ -5711,7 +5549,7 @@ function hostOnData(conn,msg){
     sender.grenadeReadyAt=now2+2500;
     var gx=clamp(+msg.x||0,-38,38),gz=clamp(+msg.z||0,-38,38);
     if(Math.hypot(gx-sender.pos.x,gz-sender.pos.z)>45)return;
-    explodeGrenade(new THREE.Vector3(gx,0.5,gz),sender,true);
+    explodeGrenade(new THREE.Vector3(gx,clamp(+msg.y||.14,.14,10),gz),sender,true);
     mpBroadcastSnapshot();
   }
 }
@@ -5719,7 +5557,7 @@ function makeAnswer(){
   readIdentity();audioInit();
   if(mpBusy){mpStatus("Still creating your reply code — give it a few seconds.");return;}
   if(mp.mode!=="guest")joinRoom();
-  if(!window.RTCPeerConnection){mpStatus("WebRTC isn't available in this browser — try Safari on iPhone or Chrome on Android. AI Match still works instantly.");return;}
+  if(!window.RTCPeerConnection){mpStatus("WebRTC isn't available in this browser — try Safari on iPhone or Chrome on Android. Solo arena still works instantly.");return;}
   var data;
   try{data=decodeSignal($("signalIn").value);}catch(e){
     mpStatus("That invite code didn't parse — paste the WHOLE code the host sent (line breaks are fine). Still stuck? Ask the host for a fresh invite code.");return;
@@ -5735,7 +5573,7 @@ function makeAnswer(){
     mp.conn=conn;
     ev.channel.addEventListener("open",function(){
       conn.open=true;
-      conn.send({t:"hello",v:2,name:myName,team:myTeam,color:myColor});
+      conn.send({t:"hello",v:2,name:myName});
       mpStatus("Connected directly to the host. Waiting for them to start the match…");
     });
     ev.channel.addEventListener("message",function(m){
@@ -5744,8 +5582,9 @@ function makeAnswer(){
     });
     ev.channel.addEventListener("close",function(){
       conn.open=false;
-      mpStatus("Disconnected from the host. To rejoin: use the room code again if the host kept the room open, or ask for a fresh code — same steps on iPhone and Android. Or jump into AI Match.");
-      if(mp.started)$("connStatus").textContent="DISCONNECTED";linkLost(conn);
+      mpStatus("Disconnected from the host. To rejoin: use the room code again if the host kept the room open, or ask for a fresh code — same steps on iPhone and Android. Or jump into Solo arena.");
+      if(roomKind==="arena"&&conn===mp.conn&&gameMode==="match"){toTitle();mpStatus("Host disconnected. Rejoin with the room code.");return}
+        if(mp.started)$("connStatus").textContent="DISCONNECTED";linkLost(conn);
     });
   });
   pc.setRemoteDescription(data.sdp).then(function(){
@@ -5758,22 +5597,16 @@ function makeAnswer(){
     mpStatus("Reply code ready below — SHARE or COPY it back to the host. Stay on this page: you'll connect the moment they tap CONNECT PLAYER.");
   }).catch(function(){
     mpBusy=false;
-    mpStatus("Couldn't process that invite code — ask the host for a FRESH invite (codes are single-use), check you're on the same Wi-Fi, or play AI Match.");
+    mpStatus("Couldn't process that invite code — ask the host for a FRESH invite (codes are single-use), check you're on the same Wi-Fi, or play Solo arena.");
   });
 }
 function clientOnData(msg){
   if(msg&&arClient(msg))return;
   if(!msg||!msg.t)return;
   if(msg.t==="welcome"){
-    if(msg.kind==="versus"){mpStatus("Host is using an older game. Refresh both phones.");return}
-    mp.myId=msg.yourId;mp.roster=msg.roster;matchMode=msg.mode||matchMode;
-    if(msg.yourTeam)myTeam=msg.yourTeam;
-    if(msg.kind){
-      roomKind=msg.kind;pickUI();
-      $("kindVersusBtn").classList.toggle("sel",roomKind==="versus");
-      $("kindArenaBtn").classList.toggle("sel",roomKind==="arena");
-    }
-    $("matchModeSel").value=matchMode;
+    if(msg.mode!=="ffa"||msg.kind!=="arena"){mpStatus("Host is using an older game. Refresh both phones.");return}
+    mp.myId=msg.yourId;mp.roster=msg.roster;
+    roomKind=msg.kind;pickUI();
     renderRoster();updateGyroUI();
     mpStatus("Connected. Waiting for the host to start the virtual match.");
   }else if(msg.t==="roster"){
@@ -5781,22 +5614,30 @@ function clientOnData(msg){
   }else if(msg.t==="full"){
     mpStatus("That room is full (16 players).");
   }else if(msg.t==="start"){
-    mp.roster=msg.roster;matchMode=msg.mode;mp.started=true;
+    if(roomKind!=="arena"||msg.mode!=="ffa")return;
+    mp.roster=msg.roster;mp.started=true;
     mp.roster.forEach(function(r){r.isLocal=(r.id===mp.myId);r.remote=!r.isLocal&&!r.isAI;});
-    var me=mp.roster.filter(function(r){return r.isLocal;})[0];
-    if(me)myTeam=me.team;
-    if(msg.kind==="versus")return;
     enableGyro(); // granted at JOIN tap -> gyro live; else pill prompts
     gameMode="match";endless=false;setARMode(false);stopCamera();
     beginPlay();
+  }else if(msg.t==="correct"&&gameMode==="match"&&mp.started){
+    playerPos.set(msg.x,1.6,msg.z);
+  }else if(msg.t==="bolt"&&gameMode==="match"&&mp.started){
+    const bot=participants.find(p=>p.id===msg.id&&p.isAI);
+    if(bot)spawnEnemyShot(new THREE.Vector3().fromArray(msg.from),new THREE.Vector3().fromArray(msg.to),24,0,0xff546b,bot);
   }else if(msg.t==="snap"){
-    applySnapshot(msg);
+    if(mp.started&&gameMode==="match")applySnapshot(msg);
   }else if(msg.t==="feed"){
     addFeed(msg.text,"#9fe3ff");
   }else if(msg.t==="pong"){
     mp.ping=Math.max(1,Math.round(performance.now()-msg.at));
   }else if(msg.t==="matchEnd"){
-    if(state==="playing")endMatch();
+    if(gameMode==="match"&&mp.started){
+      if(state==="paused"){resumeGame();closeSideMenu(false)}
+      endMatch();
+    }
+  }else if(msg.t==="arenaExit"&&roomKind==="arena"){
+    toTitle();mpStatus("Host left the room.");
   }
 }
 function hostStartMatch(){
@@ -5804,28 +5645,24 @@ function hostStartMatch(){
   if(!mp.isHost){
     mpStatus(mp.mode==="guest"
       ?"You're in the room ✓ — the host taps START MATCH. Motion aiming: "+(gyroEnabled()?"ON ✓":"tap ENABLE MOTION AIMING above so gyro is ready.")
-      :"Create a room first (CREATE ROOM above), share the 6-char code, and once your friend joins tap START MATCH. Solo? Tap PLAY or AI MATCH.");
+      :"Create a room first (CREATE ROOM above), share the 6-char code, and once your friend joins tap START MATCH. Solo? Tap Solo arena.");
     return;
   }
   readIdentity();
   if(roomKind==="versus"){openVersusSetup();return;}
-  var roster=mp.roster.slice();
+  var roster=mp.roster.filter(r=>!r.isAI);
+  if(roster.length<2&&!aiFill){
+    if(state==="over")toTitle();
+    mpStatus("Invite a friend or turn on extra bots before starting.");return;
+  }
   if(aiFill){
-    var n=0;
-    while(roster.length<6){
-      var cyanN=roster.filter(function(r){return r.team==="cyan";}).length;
-      var magN=roster.filter(function(r){return r.team==="magenta";}).length;
-      var team=matchMode==="ffa"?(n%2?"magenta":"cyan"):(cyanN<=magN?"cyan":"magenta");
-      roster.push({id:"ai"+n,name:AI_NAMES[n%AI_NAMES.length],team:team,
-        color:team==="cyan"?"#37d5ff":"#ff2d7e",isAI:true});
-      n++;
-    }
+    for(let n=0;roster.length<6;n++)roster.push({id:"ai"+n,name:AI_NAMES[n],isAI:true});
   }
   mp.roster=roster;mp.started=true;
   var wire=roster.map(function(r){
-    return {id:r.id,name:r.name,team:r.team,color:r.color,isAI:!!r.isAI};
+    return {id:r.id,name:r.name,isAI:!!r.isAI};
   });
-  mpBroadcast({t:"start",kind:"arena",roster:wire,mode:matchMode});
+  mpBroadcast({t:"start",kind:"arena",roster:wire,mode:"ffa"});
   roster.forEach(function(r){r.isLocal=(r.id===mp.myId);r.remote=!r.isLocal&&!r.isAI;});
   gameMode="match";endless=false;setARMode(false);stopCamera();
   beginPlay();
@@ -5841,25 +5678,25 @@ function mpSend(msg){
 function mpBroadcastSnapshot(){
   if(!mp.isHost||!mp.started)return;
   syncLocalRecord();
-  mpBroadcast({t:"snap",timer:matchTimeLeft,teams:teamScores,
+  mpBroadcast({t:"snap",timer:matchTimeLeft,
     players:participants.map(function(p){
       return {id:p.id,x:p.isLocal?playerPos.x:p.pos.x,z:p.isLocal?playerPos.z:p.pos.z,
         yaw:p.isLocal?currentYaw():p.yaw,hp:Math.round(p.isLocal?hp:p.hp),
         shield:Math.round(p.isLocal?shield:p.shield),alive:p.isLocal?!localDead:p.alive,
-        score:p.score,kills:p.kills,deaths:p.deaths};
+        score:p.score,kills:p.kills,deaths:p.deaths,assists:p.assists};
     })});
 }
 function applySnapshot(msg){
-  matchTimeLeft=msg.timer;teamScores=msg.teams||teamScores;
+  matchTimeLeft=msg.timer;
   (msg.players||[]).forEach(function(sp){
     var p=participants.filter(function(q){return q.id===sp.id;})[0];
     if(!p)return;
-    p.score=sp.score;p.kills=sp.kills;p.deaths=sp.deaths;
+    p.score=sp.score;p.kills=sp.kills;p.deaths=sp.deaths;p.assists=sp.assists||0;
     if(p.isLocal){
       if(sp.alive&&localDead){respawnLocal();}
       if(!localDead){hp=sp.hp;shield=sp.shield;
         if(hp<=0){hp=0;localDeath(null);}}
-      score=sp.score;kills=sp.kills;
+      score=sp.score;kills=sp.kills;deaths=sp.deaths;assists=p.assists;
     }else{
       p.targetPos.set(sp.x,0,sp.z);p.yaw=sp.yaw;
       p.hp=sp.hp;p.shield=sp.shield;
@@ -5872,14 +5709,14 @@ function applySnapshot(msg){
   updateHUD();
 }
 function mpTick(dt){
-  if(!mp.started||state!=="playing"||gameMode==="versus")return;
+  if(!mp.started||state!=="playing"||gameMode!=="match")return;
   if(mp.isHost){
     mp.snapT-=dt;
     if(mp.snapT<=0){mp.snapT=0.1;mpBroadcastSnapshot();}
     $("connStatus").textContent="HOST · ROOM "+mp.code+" · "+participants.length+" PLAYERS";
   }else{
     mp.moveT-=dt;
-    if(mp.moveT<=0){mp.moveT=0.1;
+    if(mp.moveT<=0&&!localDead){mp.moveT=0.1;
       mpSend({t:"move",x:playerPos.x,z:playerPos.z,yaw:currentYaw()});}
     mp.pingT-=dt;
     if(mp.pingT<=0){mp.pingT=2;mpSend({t:"ping",at:performance.now()});}
@@ -5923,54 +5760,16 @@ function bindExpansionInput(){
       joyId=null;joyVec.x=0;joyVec.y=0;knob.style.transform="";
     });
   });
-  // identity / team / colour
-  $("teamCyan").addEventListener("click",function(){
-    myTeam="cyan";$("teamCyan").classList.add("sel");$("teamMagenta").classList.remove("sel");
-  });
-  $("teamMagenta").addEventListener("click",function(){
-    myTeam="magenta";$("teamMagenta").classList.add("sel");$("teamCyan").classList.remove("sel");
-  });
-  document.querySelectorAll(".swatch").forEach(function(sw){
-    sw.addEventListener("click",function(){
-      myColor=sw.dataset.color;
-      document.querySelectorAll(".swatch").forEach(function(s){s.classList.toggle("sel",s===sw);});
-    });
-  });
   $("aiFillBtn").addEventListener("click",function(){
     aiFill=!aiFill;
-    $("aiFillBtn").textContent="AI FILL TO 6: "+(aiFill?"ON":"OFF");
+    $("aiFillBtn").textContent="Extra bots · "+(aiFill?"On (fill to 6)":"Off");
+    $("aiFillBtn").setAttribute("aria-pressed",aiFill);
     $("aiFillBtn").classList.toggle("sel",aiFill);
-  });
-  $("markerColorBtn").addEventListener("click",function(){
-    markerPreset=(markerPreset+1)%MARKER_PRESETS.length;
-    markerRGB=MARKER_PRESETS[markerPreset].rgb.slice();
-    $("markerColorBtn").textContent="MARKER: "+MARKER_PRESETS[markerPreset].name;
   });
   $("helpBtn").addEventListener("click",function(){$("helpScreen").classList.remove("hidden");});
   $("helpClose").addEventListener("click",function(){
     $("helpScreen").classList.add("hidden");
     if(state==="paused")$("pauseScreen").classList.remove("hidden");
-  });
-  $("playAIMatch").addEventListener("click",function(){
-    audioInit();readIdentity();
-    mp.started=false;gameMode="match";endless=false;
-    stopCamera();setARMode(false);enableGyro();
-    beginPlay();
-  });
-  $("playMarker").addEventListener("click",function(){
-    audioInit();readIdentity();
-    mp.started=false;gameMode="marker";endless=false;
-    $("startNote").textContent="Requesting camera for marker detection…";
-    var camP=startCamera();
-    enableGyro();
-    camP.then(function(){
-      setARMode(true);beginPlay();
-    }).catch(function(err){
-      gameMode="survival";setARMode(false);
-      $("startNote").textContent=cameraErrorMessage(err)+" Marker Duel needs the camera — launching the arena instead.";
-      permStatus(cameraErrorMessage(err));
-      beginPlay();
-    });
   });
   $("createRoomBtn").addEventListener("click",createRoom);
   $("joinRoomBtn").addEventListener("click",function(){joinRoom();});
@@ -6016,7 +5815,6 @@ function bindExpansionInput(){
     applyQuality();
     $("qualityBtn").textContent="GRAPHICS: "+qualityMode.toUpperCase();
   });
-  $("markerCalibBtn").addEventListener("click",calibrateMarkerColour);
 }
 
 /* ================= NATIVE-APP SIDE TAB =================
@@ -6211,11 +6009,6 @@ function bindMenuInput(){
   });
   $("menuQualityBtn").addEventListener("click",function(){$("qualityBtn").click();syncMenuLabels();});
   $("menuCalmBtn").addEventListener("click",function(){$("calmBtn").click();syncMenuLabels();});
-  $("menuMarkerBtn").addEventListener("click",function(){
-    closeSideMenu(false);menuPausedGame=false;
-    if(state==="paused")$("pauseScreen").classList.remove("hidden");
-    calibrateMarkerColour();
-  });
   $("menuHelpBtn").addEventListener("click",function(){
     closeSideMenu(false);menuPausedGame=false;
     $("helpScreen").classList.remove("hidden");
@@ -6381,7 +6174,7 @@ function showHostCode(code){
 }
 function brokerLoadFailed(){
   brokerBusy=false;showLongCode();
-  mpStatus("Couldn't load the room service — this network may be blocking it. Use the long invite/reply code below instead (no broker needed), or play AI Match instantly.");
+  mpStatus("Couldn't load the room service — this network may be blocking it. Use the long invite/reply code below instead (no broker needed), or play Solo arena instantly.");
 }
 /* Adapt a PeerJS DataConnection to the conn shape the game already
    uses for manual WebRTC: conn.send(obj), conn.open, and
@@ -6406,7 +6199,7 @@ function hostShortRoom(attempt){
   if(brokerBusy&&!attempt){mpStatus("Still creating your room — give it a few seconds.");return;}
   setupHostLobby();
   brokerBusy=true;
-  mpStatus("Creating your room… contacting the free room broker (a few seconds). Solo and AI play are unaffected.");
+  mpStatus("Creating your room… contacting the free room broker (a few seconds). Solo play is unaffected.");
   loadPeerLib().then(function(){
     destroyPeer();
     shortCode=genRoomCode();mp.code=shortCode;
@@ -6417,7 +6210,7 @@ function hostShortRoom(attempt){
     var settled=false;
     var timer=setTimeout(function(){
       if(settled)return;settled=true;brokerBusy=false;showLongCode();
-      mpStatus("The room broker didn't answer in time — it may be blocked on this network. Tap CREATE ROOM to retry, or use the long invite/reply code below (works with no broker). AI Match always works.");
+      mpStatus("The room broker didn't answer in time — it may be blocked on this network. Tap CREATE ROOM to retry, or use the long invite/reply code below (works with no broker). Solo arena always works.");
     },15000);
     peer.on("open",function(){
       settled=true;clearTimeout(timer);brokerBusy=false;
@@ -6441,7 +6234,7 @@ function hostShortRoom(attempt){
       }
       if(settled)return;settled=true;clearTimeout(timer);brokerBusy=false;showLongCode();
       mpStatus(type==="browser-incompatible"
-        ?"This browser can't do direct multiplayer — try Safari on iPhone or Chrome on Android. AI Match works instantly."
+        ?"This browser can't do direct multiplayer — try Safari on iPhone or Chrome on Android. Solo arena works instantly."
         :"Couldn't reach the room broker ("+type+"). It may be blocked on this network — tap CREATE ROOM to retry, or use the long invite/reply code below (no broker needed).");
     });
     peer.on("disconnected",function(){try{peer.reconnect();}catch(e){}});
@@ -6477,12 +6270,12 @@ function joinShortRoom(){
       var pconn;
       try{pconn=peer.connect("lightstrike-"+code.toLowerCase(),{reliable:true});}
       catch(e){done=true;clearTimeout(timer);brokerBusy=false;showLongCode();
-        mpStatus("Couldn't connect to room "+code+" — use the long invite/reply code below, or play AI Match.");return;}
+        mpStatus("Couldn't connect to room "+code+" — use the long invite/reply code below, or play Solo arena.");return;}
       var conn=peerConnAdapter(pconn);
       mp.conn=conn;
       conn.dc.addEventListener("open",function(){
         done=true;clearTimeout(timer);brokerBusy=false;
-        conn.send({t:"hello",v:2,name:myName,team:myTeam,color:myColor});
+        conn.send({t:"hello",v:2,name:myName});
         stats.roomsJoined++;stats.lastPlayed=Date.now();statsSave();
         vaEvent("room_joined",{kind:roomKind});
         updateGyroUI();
@@ -6494,7 +6287,8 @@ function joinShortRoom(){
       });
       conn.dc.addEventListener("close",function(){
         conn.open=false;
-        mpStatus("Disconnected from room "+code+". Rejoin with the same code if the host still has it open, or ask for a fresh code. Or jump into AI Match.");
+        mpStatus("Disconnected from room "+code+". Rejoin with the same code if the host still has it open, or ask for a fresh code. Or jump into Solo arena.");
+        if(roomKind==="arena"&&conn===mp.conn&&gameMode==="match"){toTitle();mpStatus("Host disconnected. Rejoin with the room code.");return}
         if(mp.started)$("connStatus").textContent="DISCONNECTED";linkLost(conn);
       });
     });
@@ -6507,8 +6301,8 @@ function joinShortRoom(){
       }else{
         showLongCode();
         mpStatus(type==="browser-incompatible"
-          ?"This browser can't do direct multiplayer — try Safari on iPhone or Chrome on Android. AI Match works instantly."
-          :"Room broker error ("+type+"). It may be blocked on this network — use the long invite/reply code below (no broker needed), or play AI Match.");
+          ?"This browser can't do direct multiplayer — try Safari on iPhone or Chrome on Android. Solo arena works instantly."
+          :"Room broker error ("+type+"). It may be blocked on this network — use the long invite/reply code below (no broker needed), or play Solo arena.");
       }
     });
     peer.on("disconnected",function(){try{peer.reconnect();}catch(e){}});

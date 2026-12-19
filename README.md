@@ -11,6 +11,14 @@
 
 Duels and free-for-all support two to eight players. Squads use four or six, with slots alternating A and B. Last standing and infection require at least three. Individual colours remain the player identifiers in teams. A 1v1 room can opt into on-device body tracking on both phones. It uses an extra download, looks for a single torso and cannot identify individuals. If tracking falls back, use your assigned colours.
 
+## Virtual Match
+
+Choose Virtual Match, create a room and invite friends. All 2–16 players compete individually. The host can turn on extra bots to fill up to six slots. Bots are off by default. Get 12 eliminations or lead after three minutes. Points and then fewer deaths break ties.
+
+Move with the joystick or WASD. Use the cyan-edged barriers to break line of sight and reload with R or the reload button. They block incoming shots, radar and blast damage. Grenades bounce off the walls and can fly over them. The host runs combat and starts rematches. Keep that tab active.
+
+Solo Arena and Play in AR keep the original drone waves. The standalone AI Match and Marker Duel have been retired. AR Versus still uses player colours.
+
 ## Compatibility
 
 Use a recent camera-enabled browser such as Safari or Chrome. WebGL 2 enables the 3D arenas. Lite mode skips rendering the 3D weapon in AR Versus. The graphics setting can switch automatically if rendering falls behind. Test camera permissions and motion on real devices. Embedded browsers may require opening the game in the system browser.
@@ -23,6 +31,7 @@ Serve the repository with `python3 -m http.server 8080` and open localhost. Use 
 
 ```sh
 node tests.cjs
+node virtual.test.cjs
 npx --yes terser@5.51.4 game.js -c -m -o play.js
 ```
 
