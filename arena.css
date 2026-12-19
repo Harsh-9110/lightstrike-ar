@@ -57,8 +57,8 @@
 .tools{align-items:start;padding:8px 0;margin-top:18px;border-top:1px solid var(--line);flex-direction:row-reverse}
 .deck .homeSetup{margin:0;flex:1;min-width:0}
 #whatsAR{margin:0;border-top:1px solid var(--line);padding-top:6px}
-.deck footer{font-size:12px;color:#81909d;margin-top:12px}
-.creditFixed{display:none!important}
+.deck footer{text-align:center;font-size:11px;color:#81909d;margin-top:12px}
+
 #appTab.show{display:none}
 #versusSetup{background:#05080deb;overflow:auto}
 #versusSetup .card{width:min(800px,100%);overflow:auto;touch-action:pan-y}
@@ -183,3 +183,10 @@
  .virtual #reloadMsg{font-size:10px;letter-spacing:.09em}
  .virtual #gyroPill{top:67px}
 }
+
+#displayStatus:not(:empty){font-size:13px;line-height:1.5;color:var(--acid);margin-top:14px}
+#quickFs{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 62px);width:44px;height:44px;min-width:44px;
+  padding:0;clip-path:none;border-radius:10px;font:24px/1 system-ui;color:#aff4ff;background:#06101ebf;border:1px solid #a0e1ff59;z-index:9}
+#quickFs[hidden]{display:none!important}
+#startScreen .tools #landscapeBtn{padding:9px 12px;color:var(--acid);border:1px solid #326070;background:#102530}
+#versusCamBtn:disabled{opacity:.75;cursor:default}

@@ -32,6 +32,7 @@ Serve the repository with `python3 -m http.server 8080` and open localhost. Use 
 ```sh
 node tests.cjs
 node virtual.test.cjs
+node session.test.cjs
 npx --yes terser@5.51.4 game.js -c -m -o play.js
 ```
 

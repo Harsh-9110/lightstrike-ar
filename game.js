@@ -7,12 +7,8 @@ var clamp=function(v,a,b){return Math.max(a,Math.min(b,v))};
 var rand=function(a,b){return a+Math.random()*(b-a)};
 var TAU=Math.PI*2;
 
-/* ================= AUDIO (layered synth, no files) =================
-   iOS notes: the context is created/resumed inside tap handlers, a silent
-   looping <audio> element flips the iOS audio session to "playback" so the
-   ring/silent switch doesn't mute the game, and "interrupted" contexts are
-   resumed automatically. Everything runs through a compressor so layered
-   gunshots can be loud without clipping. */
+/* Game audio belongs to the active round. Pause the context on interruption
+   and release its sources on HOME so UI clicks cannot restart them. */
 var AC=null,master=null,muted=false,userVolume=0.95,audioUnlocked=false;
 var noiseBuf=null,reverbNode=null,silentEl=null,lastHitSfx=0,musicTimer=null,musicStep=0;
 var shotBufs=null,reloadBufs=null,shotIdx=[0,0,0],lastShotAt=0;
@@ -30,10 +26,36 @@ function makeSilentLoop(){
     silentEl.loop=true;silentEl.volume=0.01;silentEl.setAttribute("playsinline","");
   }catch(e){}
 }
+function audioActive(){
+  return state==="playing"&&!document.hidden&&!muted&&userVolume>0;
+}
+function stopAudio(release=false){
+  clearInterval(musicTimer);musicTimer=null;
+  if(silentEl)silentEl.pause();
+  if(release&&silentEl){
+    URL.revokeObjectURL(silentEl.src);
+    silentEl=null;
+  }
+  if(master)master.gain.value=0;
+  const ctx=AC;
+  if(!ctx)return;
+  if(release){
+    AC=master=reverbNode=noiseBuf=null;
+    shotBufs=reloadBufs=null;
+    ctx.onstatechange=null;
+    ctx.close().catch(()=>{});
+    musicStep=0;
+  }else if(ctx.state!=="closed"){
+    ctx.suspend().catch(()=>{});
+  }
+}
 function audioInit(){
+  if(!audioActive())return;
   makeSilentLoop();
   if(silentEl&&silentEl.paused){var pp=silentEl.play();if(pp&&pp.catch)pp.catch(function(){});}
   if(AC){
+    master.gain.value=userVolume;
+    startMusicLoop();
     if(AC.state==="suspended"||AC.state==="interrupted"){
       var rp=AC.resume();if(rp&&rp.catch)rp.catch(function(){});
     }
@@ -77,7 +99,7 @@ function audioInit(){
     // background (one buffer per tick, default gun first) — playback
     // is a single buffer source, so firing is instant and the frame
     // budget never pays for synthesis.
-    try{queueAudioRenders();}catch(e){shotBufs=null;reloadBufs=null;}
+    try{if(!shotBufs)queueAudioRenders();}catch(e){shotBufs=null;reloadBufs=null;}
     // ambient bed: slow-breathing wind wash, no electronic hum
     var amb=AC.createBufferSource();amb.buffer=noiseBuf;amb.loop=true;
     var ambF=AC.createBiquadFilter();ambF.type="lowpass";ambF.frequency.value=420;
@@ -91,17 +113,19 @@ function audioInit(){
     var cityF=AC.createBiquadFilter();cityF.type="bandpass";cityF.frequency.value=190;cityF.Q.value=0.6;
     var cityG=AC.createGain();cityG.gain.value=0.004;
     city.connect(cityF);cityF.connect(cityG);cityG.connect(master);city.start();
+    const context=AC;
     AC.onstatechange=function(){
-      if((AC.state==="suspended"||AC.state==="interrupted")&&!document.hidden){
+      if(AC!==context||!audioActive())return;
+      if(AC.state==="interrupted"){
         var r=AC.resume();if(r&&r.catch)r.catch(function(){});
       }
     };
     var first=!audioUnlocked;audioUnlocked=true;
     var resumeP=AC.resume();
-    if(resumeP&&resumeP.then)resumeP.then(function(){if(first)sfx.soundOn();});
+    if(resumeP&&resumeP.then)resumeP.then(function(){if(first&&AC===context&&audioActive())sfx.soundOn();}).catch(()=>{});
     else if(first)sfx.soundOn();
     startMusicLoop();
-  }catch(e){AC=null;}
+  }catch(e){stopAudio(true);}
 }
 /* Haptic feedback (Android Chrome). iOS Safari has no vibration API,
    so this degrades silently there — never throws. Reduced-intensity
@@ -114,12 +138,12 @@ function haptic(pattern){
 }
 function setVolume(v){
   userVolume=clamp(v,0,1);muted=userVolume===0;
-  if(master)master.gain.value=muted?0:userVolume;
+  if(audioActive())audioInit();else stopAudio();
 }
 function toggleMute(){
-  audioInit();
   muted=!muted;
-  if(master)master.gain.value=muted?0:userVolume;
+  if(!muted&&!userVolume)userVolume=.95;
+  if(audioActive())audioInit();else stopAudio();
   if(!muted)sfx.soundOn();
   return muted;
 }
@@ -135,7 +159,7 @@ function panForPos(pos){
   return clamp(Math.sin(rel),-0.9,0.9);
 }
 function tone(f0,f1,dur,type,vol,delay,pan){
-  if(!AC||muted)return;var t=AC.currentTime+(delay||0);
+  if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
   var o=AC.createOscillator(),g=AC.createGain();
   o.type=type||"sine";o.frequency.setValueAtTime(Math.max(20,f0),t);
   o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+dur);
@@ -145,7 +169,7 @@ function tone(f0,f1,dur,type,vol,delay,pan){
   o.connect(g);g.connect(panNode(pan));o.start(t);o.stop(t+dur+0.03);
 }
 function noiseHit(dur,vol,filterType,freq,q,delay,pan,verbAmt){
-  if(!AC||muted||!noiseBuf)return;var t=AC.currentTime+(delay||0);
+  if(!AC||!audioActive()||!noiseBuf)return;var t=AC.currentTime+(delay||0);
   var s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;
   s.playbackRate.value=rand(0.92,1.08);
   var f=AC.createBiquadFilter();f.type=filterType||"lowpass";
@@ -163,7 +187,7 @@ function noiseHit(dur,vol,filterType,freq,q,delay,pan,verbAmt){
 }
 function noiseBurst(dur,vol,freq){noiseHit(dur,vol,"lowpass",freq||900,0.7,0,null,0.25);}
 function thump(f0,f1,dur,vol,delay){
-  if(!AC||muted)return;var t=AC.currentTime+(delay||0);
+  if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
   var o=AC.createOscillator(),g=AC.createGain();
   o.type="sine";o.frequency.setValueAtTime(f0,t);
   o.frequency.exponentialRampToValueAtTime(Math.max(24,f1),t+dur);
@@ -175,7 +199,7 @@ function thump(f0,f1,dur,vol,delay){
 /* Realistic metal mechanism click: filtered noise transient plus
    inharmonic partials (steel ringing), never a square-wave beep. */
 function metalClick(freq,vol,delay,pan){
-  if(!AC||muted)return;
+  if(!AC||!audioActive())return;
   freq=freq||2400;vol=vol||0.25;delay=delay||0;
   // steel clack: bright transient + hollow body knock, barely any
   // sine partial so mechanisms never sound like electronic beeps
@@ -199,7 +223,7 @@ function ping(freq,vol,delay,pan){
 }
 /* Low brass-like sting for announcements (filtered saw, soft attack). */
 function brass(freq,dur,vol,delay){
-  if(!AC||muted)return;var t=AC.currentTime+(delay||0);
+  if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
   var o=AC.createOscillator(),o2=AC.createOscillator(),f=AC.createBiquadFilter(),g=AC.createGain();
   o.type="sawtooth";o.frequency.value=freq;
   o2.type="triangle";o2.frequency.value=freq/2;
@@ -394,7 +418,7 @@ function renderShot(kind){
   return buf;
 }
 function gunshot(kind){
-  if(!AC||muted)return;
+  if(!AC||!audioActive())return;
   if(shotBufs&&shotBufs[kind]&&shotBufs[kind].length){
     var variants=shotBufs[kind];
     var src=AC.createBufferSource();
@@ -476,7 +500,7 @@ function renderReload(kind,empty){
   return buf;
 }
 function playReloadBuf(dur,empty,kind){
-  if(!AC||muted||!reloadBufs||!reloadBufs[kind])return false;
+  if(!AC||!audioActive()||!reloadBufs||!reloadBufs[kind])return false;
   var buf=reloadBufs[kind][empty?1:0];
   if(!buf)return false;
   var src=AC.createBufferSource();src.buffer=buf;
@@ -492,6 +516,7 @@ function playReloadBuf(dur,empty,kind){
    first, so the first tap never freezes and fast start is preserved.
    Firing before a variant lands uses the layered-noise fallback. */
 function queueAudioRenders(){
+  const renderContext=AC;
   shotBufs=[[],[],[]];reloadBufs=[[null,null],[null,null],[null,null]];
   var jobs=[
     function(){shotBufs[1].push(renderShot(1));},
@@ -513,6 +538,7 @@ function queueAudioRenders(){
     function(){shotBufs[1].push(renderShot(1));}
   ];
   (function step(){
+    if(renderContext!==AC)return;
     var job=jobs.shift();if(!job)return;
     try{job();}catch(e){}
     setTimeout(step,0);
@@ -520,7 +546,7 @@ function queueAudioRenders(){
 }
 function mechNoise(dur,vol,f0,f1,delay){
   // short filtered-noise sweep for mag slides / pump / charge handle
-  if(!AC||muted||!noiseBuf)return;var t=AC.currentTime+(delay||0);
+  if(!AC||!audioActive()||!noiseBuf)return;var t=AC.currentTime+(delay||0);
   var src=AC.createBufferSource();src.buffer=noiseBuf;src.loop=true;
   var f=AC.createBiquadFilter();f.type="bandpass";f.Q.value=2.2;
   f.frequency.setValueAtTime(f0,t);
@@ -536,23 +562,14 @@ function mechNoise(dur,vol,f0,f1,delay){
 function startMusicLoop(){
   if(musicTimer)return;
   var bass=[55,55,65.4,55,49,49,73.4,82.4];
-  var lobby=[110,0,130.8,0,98,0,146.8,0];
   musicTimer=setInterval(function(){
-    if(!AC||muted||document.hidden)return;
-    if(typeof state==="undefined")return;
+    if(!AC||!audioActive())return;
     musicStep++;
-    if(state==="playing"){
-      var f=bass[musicStep%bass.length];
-      tone(f,f,0.22,"triangle",0.1);
-      if(musicStep%4===0)tone(f*4,f*4,0.12,"sine",0.028,0.02);
-      if(musicStep%8===4)noiseHit(0.04,0.03,"highpass",6500,0.7);
-      if(musicStep%16===12)thump(82,41,0.3,0.16);               // war-drum accent
-    }else if(state==="title"||state==="paused"){
-      if(musicStep%2)return;                                      // half-time lobby pulse
-      var lf=lobby[(musicStep>>1)%lobby.length];
-      if(lf){tone(lf,lf,0.5,"triangle",0.055);tone(lf*2,lf*2,0.4,"sine",0.02,0.03);}
-      if(musicStep%32===0)thump(65,38,0.7,0.12);                  // distant boom
-    }
+    var f=bass[musicStep%bass.length];
+    tone(f,f,0.22,"triangle",0.1);
+    if(musicStep%4===0)tone(f*4,f*4,0.12,"sine",0.028,0.02);
+    if(musicStep%8===4)noiseHit(0.04,0.03,"highpass",6500,0.7);
+    if(musicStep%16===12)thump(82,41,0.3,0.16);
   },255);
 }
 var sfx={
@@ -2457,16 +2474,12 @@ function startWave(){
   updateHUD();
 }
 
-/* ================= CAMERA / AR / GYRO =================
-   Camera path, end to end:
-   - getUserMedia is initiated synchronously inside the tap handler.
-   - Constraint fallbacks: rear 1280x720 -> rear any -> any camera.
-     Permission denial is NOT retried (browsers would just re-deny).
-   - We wait for real frames (videoWidth>0 + playing) before claiming AR
-     is on, so there is never a silent black "AR" screen.
-   - Track ended/muted, tab hide/show, and AR<->arena switches all update
-     an on-screen status pill with a retry path. */
-var camStream=null,camState="off",camStarting=null;
+/* Camera permission is owned by the browser. Use one stream for the
+   preview, play and rematches. Cancel late responses when leaving AR. */
+var camStream=null,camState="off",camStarting=null,camGeneration=0;
+function hasCamera(){
+  return !!camStream?.active&&camStream.getVideoTracks().some(t=>t.readyState==="live");
+}
 function setARMode(on){
   arMode=on;
   document.body.classList.toggle("ar-on",on);
@@ -2495,6 +2508,7 @@ function updateCamPill(){
     pill.classList.toggle("bad",camState==="denied"||camState==="unavailable"||camState==="ended");
   }
   updateCameraUI(camState==="live");
+  updateSetupCameraButton();
 }
 function waitForVideo(v,timeoutMs){
   return new Promise(function(resolve,reject){
@@ -2518,85 +2532,96 @@ function waitForVideo(v,timeoutMs){
     },timeoutMs||4500);
   });
 }
-function attachStream(stream){
-  camStream=stream;
-  var v=$("cam");
-  v.muted=true;v.playsInline=true;v.setAttribute("playsinline","");
-  v.setAttribute("webkit-playsinline","");
-  v.srcObject=stream;
-  stream.getTracks().forEach(function(track){
-    track.onended=function(){
-      if(camStream!==stream)return;
-      camState="ended";camStream=null;
-      updateCamPill();
-      permStatus("Camera stream ended (another app may have taken it). Tap ENABLE CAMERA to retry, or keep playing in the arena.");
-      if(inSetup())setReady(false);
-      if(state==="playing")banner("CAMERA STOPPED","Tap the camera pill to retry — arena view restored");
-      setARMode(false);
-    };
-    track.onmute=function(){updateCamPill();};
-    track.onunmute=function(){updateCamPill();};
-  });
-  return waitForVideo(v).then(function(){
-    camState="live";updateCamPill();
-  });
-}
-function startCamera(){
-  if(camStream&&camStream.active&&camStream.getVideoTracks().some(function(t){return t.readyState==="live";})){
-    var v0=$("cam");
-    if(v0.srcObject!==camStream)v0.srcObject=camStream;
-    camState="live";updateCamPill();
-    return waitForVideo(v0,2500).catch(function(){});
+function releaseStream(stream){
+  if(!stream)return;
+  for(const t of stream.getTracks()){
+    t.onended=t.onmute=t.onunmute=null;
+    t.stop();
   }
-  if(camStarting)return camStarting;
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
-    camState="unavailable";updateCamPill();
-    return Promise.reject(Object.assign(new Error("Camera API unavailable"),{name:"NotFoundError"}));
+  for(const id of ["cam","miniCam"]){
+    const video=$(id);
+    if(video.srcObject===stream)video.srcObject=null;
   }
-  camState="requesting";updateCamPill();
-  var attempts=[
-    {video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false},
-    {video:{facingMode:{ideal:"environment"}},audio:false},
-    {video:true,audio:false}
-  ];
-  function tryNext(i){
-    if(i>=attempts.length){
-      camState="unavailable";updateCamPill();
-      return Promise.reject(Object.assign(new Error("No usable camera"),{name:"NotFoundError"}));
-    }
-    return navigator.mediaDevices.getUserMedia(attempts[i]).then(attachStream).catch(function(err){
-      var name=err&&err.name?err.name:"";
-      if(name==="NotAllowedError"||name==="SecurityError"){
-        camState="denied";updateCamPill();throw err;
-      }
-      if(name==="NotReadableError"||name==="AbortError"){
-        // camera busy: one short retry with plain constraints
-        if(i<attempts.length-1)return new Promise(function(res){
-          setTimeout(function(){res(tryNext(i+1));},450);
-        });
-        camState="unavailable";updateCamPill();throw err;
-      }
-      return tryNext(i+1);
-    });
-  }
-  camStarting=tryNext(0).then(function(){
-    camStarting=null;
-  },function(err){
-    camStarting=null;
-    if(camState==="requesting"){camState="unavailable";updateCamPill();}
-    throw err;
-  });
-  return camStarting;
+  if(camStream===stream)camStream=null;
 }
 function stopCamera(){
-  if(camStream){
-    camStream.getTracks().forEach(function(t){t.onended=null;t.stop();});
-    camStream=null;
-  }
-  var v=$("cam");if(v)v.srcObject=null;
+  camGeneration++;
+  camStarting=null;
+  releaseStream(camStream);
   if(camState!=="denied")camState="off";
   updateCamPill();
 }
+function startCamera(){
+  if(camStarting)return camStarting;
+  const token=++camGeneration;
+  const cancelled=()=>Object.assign(new Error("Camera closed"),{cameraCancelled:true});
+  async function open(){
+    const v=$("cam");
+    let stream=camStream;
+    try{
+      if(!hasCamera()){
+        releaseStream(stream);
+        if(!navigator.mediaDevices?.getUserMedia)
+          throw Object.assign(new Error("Camera unavailable"),{name:"NotFoundError"});
+        camState="requesting";updateCamPill();
+        // Ideal constraints are preferences. One call lets the browser pick
+        // an available camera without another permission prompt on failures.
+        stream=await navigator.mediaDevices.getUserMedia({
+          video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false
+        });
+        if(token!==camGeneration)throw cancelled();
+        camStream=stream;
+        for(const t of stream.getVideoTracks()){
+          t.onended=()=>{
+            if(camStream!==stream)return;
+            stopCamera();camState="ended";setARMode(false);
+            if(inSetup())setReady(false);
+            if(state==="playing")banner("CAMERA STOPPED","Tap Camera to retry");
+          };
+        }
+      }
+      v.muted=true;v.playsInline=true;v.setAttribute("webkit-playsinline","");
+      if(v.srcObject!==stream)v.srcObject=stream;
+      if(v.paused||!v.videoWidth)await waitForVideo(v);
+      if(token!==camGeneration||!hasCamera())throw cancelled();
+      camState="live";updateCamPill();
+    }catch(err){
+      if(stream!==camStream||token===camGeneration)releaseStream(stream);
+      if(token!==camGeneration)throw cancelled();
+      camState=["NotAllowedError","SecurityError"].includes(err.name)?"denied":"unavailable";
+      updateCamPill();
+      throw err;
+    }
+  }
+  camStarting=open().finally(()=>{if(token===camGeneration)camStarting=null});
+  return camStarting;
+}
+async function startSetupCamera(){
+  try{
+    await startCamera();
+    if(!inSetup()||!hasCamera())return;
+    setARMode(true);
+    if(mp.isHost)setReady(true);
+    refreshVersusSetup();
+  }catch(e){
+    if(inSetup()&&!e.cameraCancelled)setText("versusStatus",cameraErrorMessage(e));
+  }
+}
+async function restoreSetupCamera(){
+  if(hasCamera())return startSetupCamera();
+  if(camStarting||document.hidden||!navigator.permissions?.query)return;
+  const token=camGeneration;
+  try{
+    const permission=await navigator.permissions.query({name:"camera"});
+    if(token!==camGeneration||!inSetup()||document.hidden)return;
+    if(permission.state==="granted")return startSetupCamera();
+    if(permission.state==="denied"){
+      camState="denied";updateCamPill();
+      setText("versusStatus","Camera blocked. Allow camera access in site settings, then tap Retry camera.");
+    }
+  }catch(e){/* Older browsers require a user tap to open the camera. */}
+}
+
 function cameraErrorMessage(err){
   var name=err&&err.name?err.name:"";
   if(!window.isSecureContext)
@@ -2625,17 +2650,19 @@ function updateCameraUI(on){
 }
 function enableCameraFlow(){
   audioInit();
-  if(camState==="live"&&camStream){
+  if(hasCamera()){
     setARMode(true);
     permStatus("Camera is LIVE ✓ — you're seeing your room behind the menu. Tap PLAY IN AR.");
     return;
   }
-  permStatus("Requesting rear camera… tap Allow when your browser asks.");
+  permStatus("Starting camera…");
   startCamera().then(function(){
+    if(!hasCamera())return;
     setARMode(true);
     permStatus("Camera LIVE ✓ — your room is behind this menu. Now tap PLAY IN AR. Video never leaves your device.");
     sfx.ui();
   }).catch(function(err){
+    if(err.cameraCancelled)return;
     setARMode(false);
     permStatus(cameraErrorMessage(err));
   });
@@ -2820,18 +2847,19 @@ function updateGyroUI(){
     :"Enable gyro + calibrate";
   var vs=$("versusMotionStatus");
   if(vs){
-    vs.textContent=enabled?"🧭 Motion aim ON ✓ — move your phone to aim at your friend."
-      :"🧭 Motion aim OFF — tap ENABLE CAMERA + MOTION above so you can aim by moving your phone (dragging also works).";
+    vs.textContent=enabled?"Motion aiming on. Move your phone to aim."
+      :"Motion aiming is optional. You can also drag to aim.";
     vs.classList.toggle("on",enabled);
   }
-  var vc=$("versusCamBtn");
-  if(vc){
-    var camOn=(typeof camState!=="undefined"&&camState==="live");
-    vc.innerHTML="<span>"+(enabled&&camOn?"📷 CAMERA + 🧭 MOTION ON ✓"
-      :enabled?"📷 ENABLE CAMERA · 🧭 MOTION ON ✓"
-      :camOn?"🧭 ENABLE MOTION · 📷 CAMERA ON ✓"
-      :"📷 ENABLE CAMERA + MOTION")+"</span>";
-  }
+  updateSetupCameraButton();
+}
+function updateSetupCameraButton(){
+  const button=$("versusCamBtn");
+  if(!button)return;
+  const live=camState==="live",pending=camState==="requesting";
+  button.disabled=pending||(live&&gyroEnabled());
+  button.textContent=pending?"Starting camera…":live?(gyroEnabled()?"Camera on ✓":"Camera on · Enable motion"):
+    camState==="denied"||camState==="ended"||camState==="unavailable"?"Retry camera":"Enable camera";
 }
 function calibrateAim(silent){
   dragYawOff=0;dragPitchOff=0;
@@ -2880,11 +2908,10 @@ function beginPlay(){
     mp.mode="";mp.conn=null;mp.conns={};resetAR();destroyPeer();setARMode(wasAR);
     document.body.classList.remove("duelling");
   }
-  audioInit();
-  if(!portraitOverride)goLandscape();
+  tryPlayFullscreen();
   if(!statsRecorded)statsRecordResult(false);
   resetGame();
-  state="playing";
+  state="playing";audioInit();
   statsMatchStart();
   renderer.domElement.style.visibility="visible";fpsEMA=60;qualityTimer=3;applyQuality();setupMode();
   $("restartBtn").hidden=gameMode!=="survival";$("restartBtn").style.display=gameMode==="survival"?"":"none";
@@ -2914,20 +2941,19 @@ function beginPlay(){
 }
 function pauseGame(){
   if(state!=="playing")return;
-  state="paused";firing=false;updateAppTab();
+  state="paused";firing=false;stopAudio();updateAppTab();
   if(gameMode==="match")setText("pauseStats",kills+" eliminations · "+deaths+" deaths");else if(gameMode==="versus")setText("pauseStats","The shared round continues while this menu is open.");else $("pauseStats").textContent="Wave "+wave+" · Score "+fmt(score)+" · "+kills+" kills · Best combo ×"+Math.min(Math.max(bestCombo,1),5);
   $("pauseScreen").classList.remove("hidden");
 }
 function resumeGame(){
   if(state!=="paused")return;
-  state="playing";closeAppSheet();updateAppTab();
+  state="playing";audioInit();closeAppSheet();updateAppTab();
   $("pauseScreen").classList.add("hidden");
 }
 function gameOver(won){
-  state="over";firing=false;
+  state="over";firing=false;stopAudio(true);
   statsRecordResult(won);
-  if(won){sfx.victory();if(gameMode==="survival")banner("SECTOR CLEARED","The Dreadnought is scrap");}
-  else sfx.over();
+  if(won&&gameMode==="survival")banner("SECTOR CLEARED","The Dreadnought is scrap");
   $("endKicker").textContent=won?"Victory — sector secured":"Signal lost";
   $("endTitle").innerHTML=won?"YOU <em>WIN</em>":"GAME <em>OVER</em>";
   $("endTag").textContent=won
@@ -2943,6 +2969,8 @@ function gameOver(won){
   updateHUD();
 }
 function toTitle(){
+  stopAudio(true);
+  fsAutoTried=false;
   if(gameMode==="versus"||inSetup())leaveAR();
   $("againBtn").querySelector("span").textContent="Play again";
   if(gameMode==="match"){
@@ -2957,6 +2985,7 @@ function toTitle(){
   if(typeof closeSideMenu==="function")closeSideMenu(false);
   $("gunScreen").classList.add("hidden");updateReloadRing(null);
   closeVersusSetup();stopMarker();
+  stopCamera();setARMode(false);
   clearEnemies();clearParticipants();clearPickups();clearProjectiles();clearEnemyShots();
   playerPos.set(0,1.6,0);
   if(renderer)renderer.domElement.style.visibility="hidden";
@@ -3046,7 +3075,7 @@ function bindInput(){
 
   window.addEventListener("keydown",function(ev){
     if(/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)||inSetup())return;
-    if(state==="title"&&ev.target.tagName==="BUTTON")return;
+    if(state==="title"&&ev.target.tagName==="BUTTON"&&ev.code!=="KeyF")return;
     keys[ev.code]=true;
     if(ev.code==="Space"){ev.preventDefault();if(ev.repeat)return;audioInit();
       if(state==="playing"){firing=true;shoot();}
@@ -3063,7 +3092,7 @@ function bindInput(){
       else if(!$("gunScreen").classList.contains("hidden"))closeGunPanel();
       else if(state==="playing")pauseGame();else if(state==="paused")resumeGame();
     }
-    if(ev.code==="KeyF")toggleFullscreen();
+    if(ev.code==="KeyF"&&!ev.repeat)toggleFullscreen();
     if(ev.code==="ShiftLeft"||ev.code==="ShiftRight"){adsHeld=true;$("aimBtn").classList.add("on");}
     if(ev.code==="KeyC")calibrateAim();
   });
@@ -3075,19 +3104,22 @@ function bindInput(){
   });
 
   $("playVirtual").addEventListener("click",function(){
-    audioInit();enableGyro(); // motion permission from this tap (solo too)
+    tryPlayFullscreen();enableGyro(); // motion permission from this tap (solo too)
     stopCamera();setARMode(false);endless=false;gameMode="survival";mp.started=false;beginPlay();
   });
   $("playAR").addEventListener("click",function(){
     audioInit();endless=false;gameMode="survival";mp.started=false;
     var note=$("startNote");
-    note.textContent="Requesting camera… point your phone at the room and allow access.";
+    tryPlayFullscreen();
+    note.textContent="Starting camera…";
     var camP=startCamera();   // initiated synchronously in this tap
     enableGyro();             // motion permission also from this tap
     camP.then(function(){
+      if(!hasCamera()||state!=="title")return;
       setARMode(true);beginPlay();
       banner("AR ONLINE","Drones are in your room — move your phone to aim");
     }).catch(function(err){
+      if(err.cameraCancelled||state!=="title")return;
       setARMode(false);
       note.textContent=cameraErrorMessage(err)+" Launched the arena instead — tap the camera pill in-game to retry AR.";
       permStatus(cameraErrorMessage(err));
@@ -3105,7 +3137,7 @@ function bindInput(){
   $("restartBtn").addEventListener("click",function(){if(gameMode==="match")return;if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("againBtn").addEventListener("click",function(){if(gameMode==="match"){if(mp.isHost)hostStartMatch();else toTitle();return}if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("endlessBtn").addEventListener("click",function(){
-    endless=true;state="playing";
+    endless=true;state="playing";audioInit();
     $("endScreen").classList.add("hidden");
     hp=100;shield=50;weaponAmmo=WEAPONS.map(function(w){return w.mag;});ammo=weaponAmmo[curWeapon];wave=6;
     startWave();updateHUD();
@@ -3130,10 +3162,12 @@ function bindInput(){
     }else{
       var camP=startCamera();
       enableGyro();
-      banner("REQUESTING CAMERA","Allow access when asked");
+      banner("STARTING CAMERA","");
       camP.then(function(){
+        if(!hasCamera())return;
         setARMode(true);banner("AR ONLINE","Drones are in your room");
       }).catch(function(err){
+        if(err.cameraCancelled)return;
         setARMode(false);
         banner("CAMERA UNAVAILABLE","Tap the camera pill to retry");
         permStatus(cameraErrorMessage(err));
@@ -3157,7 +3191,7 @@ function bindInput(){
     banner(nowMuted?"SOUND OFF":"SOUND ON",nowMuted?"":"Check your volume — gunfire is loud");
   });
   $("fsBtn").addEventListener("click",toggleFullscreen);
-  [["landscapeBtn",landscapeFlow],["rotateLandscapeBtn",landscapeFlow],
+  [["landscapeBtn",toggleFullscreen],["rotateLandscapeBtn",toggleFullscreen],["quickFs",toggleFullscreen],
    ["enableCameraBtn",enableCameraFlow],["rotateCameraBtn",enableCameraFlow],
    ["motionBtn",enableMotionFlow],["rotateMotionBtn",enableMotionFlow]
   ].forEach(function(pair){var el=$(pair[0]);if(el)el.addEventListener("click",pair[1]);});
@@ -3195,7 +3229,7 @@ function bindInput(){
   window.addEventListener("mouseup",function(ev){
     if(ev.button===2)setAds(false);
   });
-  // audio unlock on ANY first interaction + UI click sounds
+  // A remote guest may need a first in-game gesture for audio playback.
   ["pointerdown","keydown","touchstart"].forEach(function(t){
     window.addEventListener(t,function(){audioInit();},{capture:true,passive:true});
   });
@@ -3205,36 +3239,40 @@ function bindInput(){
   });
   window.addEventListener("resize",updateOrientation);
   window.addEventListener("orientationchange",function(){gyroSnap=true;setTimeout(updateOrientation,60);});
-  document.addEventListener("fullscreenchange",function(){setTimeout(updateOrientation,60);});
+  function backgroundGame(){
+    if(state==="playing")pauseGame();
+    else stopAudio();
+    firing=adsHeld=grenadeAimHeld=false;keys={};yawVel=0;
+    joyVec.x=joyVec.y=0;
+  }
   document.addEventListener("visibilitychange",function(){
-    if(document.hidden&&state==="playing")pauseGame();
-    if(!document.hidden){
-      audioInit();
-      if(camStream&&camStream.active){
-        var v=$("cam");
-        if(v.paused){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}
+    if(document.hidden){backgroundGame();return}
+    if(state==="playing")audioInit();
+    if(hasCamera()&&$("cam").paused)$("cam").play().catch(()=>{});
+    updateOrientation();
+  });
+  window.addEventListener("pagehide",()=>{
+    backgroundGame();stopAudio(true);
+    if(camStream||camStarting){stopCamera();setARMode(false);if(inSetup())setReady(false)}
+  });
+  window.addEventListener("pageshow",updateOrientation);
+  for(const event of ["fullscreenchange","webkitfullscreenchange"]){
+    document.addEventListener(event,()=>{
+      if(!fullscreenElement()){
+        try{screen.orientation?.unlock?.()}catch(e){}
+        setText("displayStatus","");
       }
       updateOrientation();
-    }
-  });
-  document.addEventListener("fullscreenchange",function(){
-    setTimeout(function(){updateOrientation();updateFsButtons();onResize();},60);
-  });
-  document.addEventListener("webkitfullscreenchange",function(){
-    setTimeout(function(){updateOrientation();updateFsButtons();onResize();},60);
-  });
+      setTimeout(updateOrientation,100);
+    });
+  }
 }
-/* ================= FULLSCREEN + LANDSCAPE =================
-   Android/desktop: real requestFullscreen + orientation lock.
-   iPhone Safari: no element-fullscreen API exists for web pages, so we
-   detect standalone (home-screen) launch, use viewport-fit=cover + dvh
-   layout, and show honest Add-to-Home-Screen steps. Every tap reports
-   what actually happened on this device — never a silent no-op. */
-var portraitOverride=false;
+/* Fullscreen requests must run during a tap, before awaiting camera,
+   orientation or room setup. Some WebKit builds only emit an event. */
+var portraitOverride=false,fsPending=null,fsAutoTried=false;
 function isStandalone(){
-  return (window.navigator&&navigator.standalone===true)||
-    (window.matchMedia&&matchMedia("(display-mode: standalone)").matches)||
-    (window.matchMedia&&matchMedia("(display-mode: fullscreen)").matches);
+  return navigator.standalone===true||!!window.matchMedia?.("(display-mode: standalone)").matches||
+    (!fullscreenElement()&&!!window.matchMedia?.("(display-mode: fullscreen)").matches);
 }
 function isIOS(){
   return /iPhone|iPad|iPod/.test(navigator.userAgent)||
@@ -3243,91 +3281,76 @@ function isIOS(){
 function fullscreenElement(){
   return document.fullscreenElement||document.webkitFullscreenElement||null;
 }
-function requestFs(el){
-  var fn=el.requestFullscreen||el.webkitRequestFullscreen||el.webkitRequestFullScreen;
-  if(!fn)return null;
-  try{
-    var r=fn.call(el,{navigationUI:"hide"});
-    if(r&&r.catch)return r.catch(function(){
-      try{return fn.call(el);}catch(e){return null;}
-    });
-    return r||Promise.resolve();
-  }catch(e){
-    try{return fn.call(el)||Promise.resolve();}catch(e2){return null;}
-  }
+function fullscreenMethod(){
+  const el=document.documentElement;
+  return el.requestFullscreen||el.webkitRequestFullscreen||el.webkitRequestFullScreen;
 }
 function lockLandscape(){
-  try{
-    if(screen.orientation&&screen.orientation.lock){
-      var lk=screen.orientation.lock("landscape");
-      if(lk&&lk.catch)lk.catch(function(){});
-      return true;
-    }
-  }catch(e){}
-  return false;
+  try{screen.orientation?.lock?.("landscape")?.catch(()=>{})}catch(e){}
 }
-function goLandscape(){
-  if(isStandalone()){lockLandscape();return Promise.resolve("standalone");}
-  if(fullscreenElement()){lockLandscape();return Promise.resolve("already");}
-  var req=requestFs(document.documentElement);
-  if(!req)return Promise.resolve("unsupported");
-  return Promise.resolve(req).then(function(){
-    lockLandscape();
-    return fullscreenElement()?"fullscreen":"requested";
-  }).catch(function(){return "denied";});
+function fullscreenResult(ok){
+  if(ok)lockLandscape();
+  updateOrientation();
+  return ok;
 }
-function fsFeedback(result){
-  if(isStandalone()){
-    permStatus("Fullscreen ✓ — launched from your home screen, no browser bars. Rotate sideways for landscape.");
-    banner("FULLSCREEN ✓","Home-screen launch — no browser bars");
-    return;
-  }
-  if(result==="fullscreen"||result==="already"||fullscreenElement()){
-    permStatus(isPortrait()
-      ?"Fullscreen ON ✓ — now rotate your phone sideways for landscape."
-      :"Fullscreen landscape ✓ — browser bars hidden. Enable camera + motion for AR, or jump into a mode.");
-    banner("FULLSCREEN ✓",isPortrait()?"Rotate sideways for landscape":"Landscape locked");
-    return;
-  }
-  if(isIOS()){
-    permStatus("iPhone Safari can't fullscreen a web page — no website can. For TRUE fullscreen: tap Share ⤴ → Add to Home Screen → open Lightstrike from the icon. Until then, rotate sideways and Safari's bars shrink away while you play.");
-    var help=$("fsHelp");if(help)help.style.display="block";
-    banner("FULLSCREEN ON iPHONE","Share → Add to Home Screen → open the icon");
-    return;
-  }
-  permStatus("Fullscreen was blocked by the browser. Tap ENTER FULLSCREEN LANDSCAPE again, or rotate sideways manually — the game still plays.");
-  banner("ROTATE SIDEWAYS","Fullscreen blocked — landscape still works");
-}
-function landscapeFlow(){
-  audioInit();sfx.ui();
-  permStatus("Entering fullscreen landscape…");
-  goLandscape().then(function(result){
-    setTimeout(function(){fsFeedback(result);updateOrientation();},result==="unsupported"?60:420);
+function requestGameFullscreen(){
+  if(fullscreenElement()||isStandalone())return Promise.resolve(fullscreenResult(true));
+  if(fsPending)return fsPending;
+  const method=fullscreenMethod();
+  if(!method)return Promise.resolve(false);
+  let result;
+  try{result=method.call(document.documentElement)}
+  catch(e){return Promise.resolve(false)}
+  const entered=result?.then?result:new Promise(resolve=>{
+    const finish=()=>{
+      clearTimeout(timer);
+      document.removeEventListener("webkitfullscreenchange",finish);
+      document.removeEventListener("fullscreenchange",finish);
+      resolve();
+    };
+    const timer=setTimeout(finish,750);
+    document.addEventListener("webkitfullscreenchange",finish);
+    document.addEventListener("fullscreenchange",finish);
+    if(fullscreenElement())finish();
   });
+  fsPending=Promise.resolve(entered).then(()=>fullscreenResult(!!fullscreenElement()||isStandalone()),()=>false)
+    .finally(()=>{fsPending=null;updateFsButtons()});
+  return fsPending;
+}
+function tryPlayFullscreen(){
+  if(fsAutoTried||document.hidden||navigator.userActivation?.isActive===false)return;
+  fsAutoTried=true;
+  requestGameFullscreen();
 }
 function toggleFullscreen(){
-  audioInit();
+  fsAutoTried=true;
   if(fullscreenElement()){
-    var exit=document.exitFullscreen||document.webkitExitFullscreen;
-    if(exit)exit.call(document);
-    banner("FULLSCREEN OFF","");
+    const exit=document.exitFullscreen||document.webkitExitFullscreen;
+    try{Promise.resolve(exit.call(document)).then(updateOrientation,()=>banner("FULLSCREEN","Use the browser exit control"))}
+    catch(e){banner("FULLSCREEN","Use the browser exit control")}
     return;
   }
-  goLandscape().then(function(result){
-    setTimeout(function(){fsFeedback(result);},420);
+  requestGameFullscreen().then(ok=>{
+    const message=ok?"":isIOS()?"In Safari, tap Share → Add to Home Screen, then launch the game from its icon.":
+      "Fullscreen unavailable here. Open the game directly in your browser and tap Fullscreen.";
+    setText("displayStatus",message);
+    if(!ok&&isIOS())openAppSheet();
+    else if(!ok&&state!=="title")banner("FULLSCREEN UNAVAILABLE","Open the game directly in your browser");
   });
 }
 function updateFsButtons(){
-  var label=isStandalone()?"⛶ FULLSCREEN ✓<small>Home-screen launch — no browser bars</small>"
-    :fullscreenElement()?"⛶ FULLSCREEN ON ✓<small>Tap the ⛶ button in-game to exit</small>"
-    :isIOS()?"⛶ FULLSCREEN LANDSCAPE<small>iPhone: Share → Add to Home Screen for true fullscreen</small>"
-    :"⛶ ENTER FULLSCREEN LANDSCAPE<small>Hides browser bars · locks sideways</small>";
-  ["landscapeBtn","rotateLandscapeBtn"].forEach(function(id){
-    var el=$(id);if(el)el.innerHTML="<span>"+label+"</span>";
-  });
-  var pb=$("pauseFsBtn");
-  if(pb)pb.innerHTML="<span>"+(fullscreenElement()?"EXIT FULLSCREEN":"ENTER FULLSCREEN LANDSCAPE")+"</span>";
+  const full=!!fullscreenElement(),installed=!full&&isStandalone();
+  const label=full?"Exit fullscreen":installed?"Fullscreen on":"Fullscreen";
+  for(const id of ["landscapeBtn","rotateLandscapeBtn","pauseFsBtn","fsBtn"]){
+    const el=$(id);if(!el)continue;
+    el.disabled=installed;
+    el.setAttribute("aria-pressed",String(full||installed));
+    if(id==="fsBtn")el.lastElementChild.textContent=label.toUpperCase();
+    else el.textContent="⛶ "+(id==="landscapeBtn"?label:label.toUpperCase());
+  }
+  $("quickFs").hidden=full||installed||!fullscreenMethod();
 }
+
 function isPortrait(){return window.innerHeight>window.innerWidth;}
 function isBlockedPortrait(){return false;}
 function updateOrientation(){
@@ -4896,7 +4919,9 @@ function refreshVersusSetup(){
   if(camStream)$("miniCam").play().catch(()=>{});
 }
 function openVersusSetup(){
+  const opening=!inSetup();
   readIdentity();$("versusSetup").classList.remove("hidden");
+  if(opening)restoreSetupCamera();
   if(!previewing){previewing=true;requestAnimationFrame(previewTick)}
   refreshVersusSetup();updateGyroUI();
 }
@@ -5085,12 +5110,12 @@ function fallbackBody(){
   if(mp.isHost)mpBroadcast({t:"colours"});else mpSend({t:"colours"});
 }
 function versusEnd(){
-  round.ended=true;mp.started=false;state="over";firing=false;stopMarker();clearLock();
+  round.ended=true;mp.started=false;state="over";firing=false;stopAudio(true);stopMarker();clearLock();
   $("cam").style.transform="";$("versusGuide").style.display="none";$("arShare").hidden=false;$("arShare").style.display="";
   $("pauseScreen").classList.add("hidden");$("gunScreen").classList.add("hidden");closeSideMenu(false);
   const [a,b]=standings(),z=round.rule==="infection",last=round.rule==="last";
   const won=z?!!a===!b:last?a&&!b:a>b,draw=z?false:last?a&&b:a===b;
-  statsRecordResult(!!won);if(won)sfx.victory();else if(draw)sfx.wave();else sfx.over();
+  statsRecordResult(!!won);
   setText("endKicker","AR Versus  /  "+rules[round.rule]);
   setText("endTitle",won?"You win":draw?"Draw":"Round over");
   setText("endTag",round.players.slice().sort((p,q)=>q.k-p.k).map(p=>paints[p.slot][0]+" "+p.k).join("  •  "));
@@ -5251,7 +5276,7 @@ function rematch(){
   if(!round||!round.ended)return;
   $("endScreen").classList.add("hidden");$("hud").classList.remove("on");$("cross").classList.remove("on");
   state="title";document.body.classList.remove("duelling");$("startScreen").classList.remove("hidden");openVersusSetup();
-  if(!mp.isHost)setReady(camState==="live");
+  if(!mp.isHost)setReady(hasCamera());
   vaEvent("ar_rematch",{});
 }
 function pickUI(){
@@ -5279,6 +5304,7 @@ function bindVersusInput(){
   const click=(id,fn)=>$(id).addEventListener("click",fn);
   function choose(kind){
     if(roomKind!==kind&&mp.mode&&roomKind==="versus")leaveAR();
+    if(kind==="arena"&&(camStarting||camStream)){stopCamera();setARMode(false)}
     if(kind!==roomKind&&mp.mode){destroyPeer();resetAR();mp.mode=""}
     roomKind=kind;audioInit();sfx.ui();pickUI();
     mpStatus(kind==="versus"?"One phone per player. Wear a bright patch in your assigned colour.":"Free-for-all · 2–16 players · 3 minutes. Hide behind the barriers to reload.");
@@ -5287,9 +5313,8 @@ function bindVersusInput(){
   click("playVersusBtn",()=>{choose("versus");openVersusSetup()});
   click("versusBackBtn",()=>{setReady(false);closeVersusSetup();stopCamera();setARMode(false);$("roomSec").scrollIntoView({block:"nearest"})});
   click("versusCamBtn",()=>{
-    audioInit();const cp=startCamera();enableGyro();setText("versusStatus","Requesting camera…");
-    cp.then(()=>{if(!inSetup())return;setARMode(true);if(mp.isHost)setReady(true);refreshVersusSetup()})
-    .catch(e=>setText("versusStatus",cameraErrorMessage(e)));
+    enableGyro();
+    if(!hasCamera())startSetupCamera();
   });
   click("versusCardBtn",showColourCard);click("colourCard",()=>{$("colourCard").classList.remove("show");if(state==="paused")$("pauseScreen").classList.remove("hidden")});
   click("menuCardBtn",()=>{closeSideMenu(false);showColourCard()});
@@ -5298,11 +5323,11 @@ function bindVersusInput(){
   $("arRules").onchange=e=>{if(mp.isHost){selectedRule=e.target.value;mp.roster.forEach(p=>p.ready=false);sendLobby()}};
   click("versusStartBtn",()=>{
     audioInit();enableGyro();
-    if(!mp.roster.length){closeVersusSetup();$("roomSec").scrollIntoView({block:"nearest"});return}
+    if(!mp.roster.length){closeVersusSetup();stopCamera();setARMode(false);$("roomSec").scrollIntoView({block:"nearest"});return}
     if(worker&&!modelOK)return setText("versusStatus","Wait for tracking to load or switch back to colours.");
     if(mp.isHost)hostStartVersus();
     else if(camState!=="live")setText("versusStatus","Enable your camera first.");
-    else setReady(true);
+    else {tryPlayFullscreen();setReady(true)}
   });
   click("arShare",async()=>{
     const text="I scored "+kills+" eliminations in Lightstrike AR. Play a round with me!";
@@ -6249,6 +6274,7 @@ function joinShortRoom(){
     $("shortCodeIn").focus();return;
   }
   $("shortCodeIn").value=code;
+  tryPlayFullscreen();
   setupGuestLobby();
   shortCode=code;mp.code=code;
   brokerBusy=true;
