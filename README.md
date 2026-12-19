@@ -33,12 +33,19 @@ Serve the repository with `python3 -m http.server 8080` and open localhost. Use 
 node tests.cjs
 node virtual.test.cjs
 node session.test.cjs
+node phone.test.cjs
 npx --yes terser@5.51.4 game.js -c -m -o play.js
 ```
 
 The static deployment uses index.html, arena.css, play.js, three-r1.js, peer-1.5.5.js, qr.js, pose-worker.js, the icons, manifest, social image, sitemap and robots file. The on-demand pose worker loads MediaPipe Tasks Vision 0.10.14 and the lite pose model. No camera frames are transmitted by the game.
 
 ## Release checks
+
+Phone lifecycle checks cover simulated blur, visibility loss and interrupted audio. A minimize closes the audio context and requires Resume when the game returns. There is no looping HTML audio element or continuous ambience. Validate the device Home gesture, app switcher and lock screen on physical iPhone Safari and Android Chrome before treating mobile audio as verified.
+
+The Add to Home Screen buttons show platform instructions. Android can use its install prompt when available. iPhone installation is completed through Safari's Share menu. The game is a home screen web app.
+
+Colour hits require two matching frames and marker pixels under the crosshair. Test printed patches in varied lighting and partial cover on actual phones. Body tracking remains experimental and does not identify people.
 
 Check camera calibration in mixed lighting, play a two-phone duel, verify damage, switch phone orientation and test a disconnection before increasing room size. Run at least one squad round. Use the browser performance tools to compare frame times with Lite mode. The read-only window.__LS.performanceAR values include the requested scan interval, smoothed scan cost in milliseconds and guest round-trip estimate. The scan interval is a scheduling target, not a guaranteed frame rate.
 

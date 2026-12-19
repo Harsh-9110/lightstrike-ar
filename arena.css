@@ -190,3 +190,13 @@
 #quickFs[hidden]{display:none!important}
 #startScreen .tools #landscapeBtn{padding:9px 12px;color:var(--acid);border:1px solid #326070;background:#102530}
 #versusCamBtn:disabled{opacity:.75;cursor:default}
+
+.deck .installHome{display:block;width:100%;margin:18px 0 6px;padding:14px 16px;background:#12303b;border:1px solid #397e91;color:var(--acid);text-align:left}
+.installHome small{display:block;font-size:12px;font-weight:500;margin-top:4px;color:#bfdae3}
+#installSetupBtn{width:100%;margin-bottom:10px}
+#installHomeBtn[hidden],#installSetupBtn[hidden],#appSheet [hidden]{display:none!important}
+#appSheet{overflow:auto}
+#appSheet .sheet{max-height:90dvh;overflow:auto}
+#appSheet .steps2{font-size:15px;line-height:1.55}
+#appSheet .steps2 li{margin-bottom:9px}
+#appSheet button{min-height:48px}

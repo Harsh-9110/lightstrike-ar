@@ -10,33 +10,14 @@ var TAU=Math.PI*2;
 /* Game audio belongs to the active round. Pause the context on interruption
    and release its sources on HOME so UI clicks cannot restart them. */
 var AC=null,master=null,muted=false,userVolume=0.95,audioUnlocked=false;
-var noiseBuf=null,reverbNode=null,silentEl=null,lastHitSfx=0,musicTimer=null,musicStep=0;
+var noiseBuf=null,reverbNode=null,audioBlocked=false,lastHitSfx=0,musicTimer=null,musicStep=0;
 var shotBufs=null,reloadBufs=null,shotIdx=[0,0,0],lastShotAt=0;
-function makeSilentLoop(){
-  try{
-    if(silentEl)return;
-    var sr=8000,len=sr/2,buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
-    function ws(o,s){for(var i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));}
-    ws(0,"RIFF");v.setUint32(4,36+len*2,true);ws(8,"WAVEfmt ");
-    v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
-    v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
-    ws(36,"data");v.setUint32(40,len*2,true);
-    silentEl=document.createElement("audio");
-    silentEl.src=URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
-    silentEl.loop=true;silentEl.volume=0.01;silentEl.setAttribute("playsinline","");
-  }catch(e){}
-}
 function audioActive(){
-  return state==="playing"&&!document.hidden&&!muted&&userVolume>0;
+  return state==="playing"&&!audioBlocked&&!document.hidden&&!muted&&userVolume>0;
 }
-function stopAudio(release=false){
+function stopAudio(release=true){
   clearInterval(musicTimer);musicTimer=null;
-  if(silentEl)silentEl.pause();
-  if(release&&silentEl){
-    URL.revokeObjectURL(silentEl.src);
-    silentEl=null;
-  }
-  if(master)master.gain.value=0;
+  if(master){master.gain.cancelScheduledValues?.(AC.currentTime);master.gain.value=0;master.disconnect()}
   const ctx=AC;
   if(!ctx)return;
   if(release){
@@ -51,9 +32,8 @@ function stopAudio(release=false){
 }
 function audioInit(){
   if(!audioActive())return;
-  makeSilentLoop();
-  if(silentEl&&silentEl.paused){var pp=silentEl.play();if(pp&&pp.catch)pp.catch(function(){});}
   if(AC){
+    // This path only reuses a running context. Suspended sessions are closed.
     master.gain.value=userVolume;
     startMusicLoop();
     if(AC.state==="suspended"||AC.state==="interrupted"){
@@ -100,25 +80,10 @@ function audioInit(){
     // is a single buffer source, so firing is instant and the frame
     // budget never pays for synthesis.
     try{if(!shotBufs)queueAudioRenders();}catch(e){shotBufs=null;reloadBufs=null;}
-    // ambient bed: slow-breathing wind wash, no electronic hum
-    var amb=AC.createBufferSource();amb.buffer=noiseBuf;amb.loop=true;
-    var ambF=AC.createBiquadFilter();ambF.type="lowpass";ambF.frequency.value=420;
-    var ambG=AC.createGain();ambG.gain.value=0.013;
-    amb.connect(ambF);ambF.connect(ambG);ambG.connect(master);amb.start();
-    var lfo=AC.createOscillator(),lfoG=AC.createGain();
-    lfo.type="sine";lfo.frequency.value=0.06;lfoG.gain.value=0.006;
-    lfo.connect(lfoG);lfoG.connect(ambG.gain);lfo.start();
-    var city=AC.createBufferSource();city.buffer=noiseBuf;city.loop=true;
-    city.playbackRate.value=0.5;
-    var cityF=AC.createBiquadFilter();cityF.type="bandpass";cityF.frequency.value=190;cityF.Q.value=0.6;
-    var cityG=AC.createGain();cityG.gain.value=0.004;
-    city.connect(cityF);cityF.connect(cityG);cityG.connect(master);city.start();
     const context=AC;
     AC.onstatechange=function(){
-      if(AC!==context||!audioActive())return;
-      if(AC.state==="interrupted"){
-        var r=AC.resume();if(r&&r.catch)r.catch(function(){});
-      }
+      if(AC!==context)return;
+      if(AC.state==="interrupted"||AC.state==="suspended")backgroundGame();
     };
     var first=!audioUnlocked;audioUnlocked=true;
     var resumeP=AC.resume();
@@ -2911,7 +2876,7 @@ function beginPlay(){
   tryPlayFullscreen();
   if(!statsRecorded)statsRecordResult(false);
   resetGame();
-  state="playing";audioInit();
+  state="playing";audioBlocked=false;audioInit();
   statsMatchStart();
   renderer.domElement.style.visibility="visible";fpsEMA=60;qualityTimer=3;applyQuality();setupMode();
   $("restartBtn").hidden=gameMode!=="survival";$("restartBtn").style.display=gameMode==="survival"?"":"none";
@@ -2947,7 +2912,7 @@ function pauseGame(){
 }
 function resumeGame(){
   if(state!=="paused")return;
-  state="playing";audioInit();closeAppSheet();updateAppTab();
+  state="playing";audioBlocked=false;audioInit();closeAppSheet();updateAppTab();
   $("pauseScreen").classList.add("hidden");
 }
 function gameOver(won){
@@ -3137,7 +3102,7 @@ function bindInput(){
   $("restartBtn").addEventListener("click",function(){if(gameMode==="match")return;if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("againBtn").addEventListener("click",function(){if(gameMode==="match"){if(mp.isHost)hostStartMatch();else toTitle();return}if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("endlessBtn").addEventListener("click",function(){
-    endless=true;state="playing";audioInit();
+    endless=true;state="playing";audioBlocked=false;audioInit();
     $("endScreen").classList.add("hidden");
     hp=100;shield=50;weaponAmmo=WEAPONS.map(function(w){return w.mag;});ammo=weaponAmmo[curWeapon];wave=6;
     startWave();updateHUD();
@@ -3239,18 +3204,14 @@ function bindInput(){
   });
   window.addEventListener("resize",updateOrientation);
   window.addEventListener("orientationchange",function(){gyroSnap=true;setTimeout(updateOrientation,60);});
-  function backgroundGame(){
-    if(state==="playing")pauseGame();
-    else stopAudio();
-    firing=adsHeld=grenadeAimHeld=false;keys={};yawVel=0;
-    joyVec.x=joyVec.y=0;
-  }
   document.addEventListener("visibilitychange",function(){
     if(document.hidden){backgroundGame();return}
-    if(state==="playing")audioInit();
+
     if(hasCamera()&&$("cam").paused)$("cam").play().catch(()=>{});
     updateOrientation();
   });
+  window.addEventListener("blur",backgroundGame);
+  document.addEventListener("freeze",backgroundGame);
   window.addEventListener("pagehide",()=>{
     backgroundGame();stopAudio(true);
     if(camStream||camStarting){stopCamera();setARMode(false);if(inSetup())setReady(false)}
@@ -3267,8 +3228,16 @@ function bindInput(){
     });
   }
 }
-/* Fullscreen requests must run during a tap, before awaiting camera,
-   orientation or room setup. Some WebKit builds only emit an event. */
+// Minimize, app switching, lock screen and interrupted audio all require
+// an explicit Resume tap. A focus event never restarts audio.
+function backgroundGame(){
+  audioBlocked=true;
+  stopAudio(true);
+  if(state==="playing")pauseGame();
+  firing=adsHeld=grenadeAimHeld=false;keys={};yawVel=0;
+  joyVec.x=joyVec.y=0;
+  clearLock();
+}
 var portraitOverride=false,fsPending=null,fsAutoTried=false;
 function isStandalone(){
   return navigator.standalone===true||!!window.matchMedia?.("(display-mode: standalone)").matches||
@@ -3334,7 +3303,7 @@ function toggleFullscreen(){
     const message=ok?"":isIOS()?"In Safari, tap Share → Add to Home Screen, then launch the game from its icon.":
       "Fullscreen unavailable here. Open the game directly in your browser and tap Fullscreen.";
     setText("displayStatus",message);
-    if(!ok&&isIOS())openAppSheet();
+    if(!ok)openAppSheet();
     else if(!ok&&state!=="title")banner("FULLSCREEN UNAVAILABLE","Open the game directly in your browser");
   });
 }
@@ -3635,6 +3604,7 @@ function updateSpawning(dt){
 function frame(now){
   requestAnimationFrame(frame);
   try{
+    if(AC&&now-clock.last>1200)backgroundGame();
     var dt=Math.min((now-clock.last)/1000,0.05);
     clock.last=now;
     var t=now/1000;
@@ -4692,9 +4662,10 @@ const paints=[
  ["Violet","#913dff"],["Green","#0cee81"],["Blue","#2648ff"],["Red","#fa2020"]
 ];
 const SW=128, SH=96, N=SW*SH, mask=new Uint8Array(N), fifo=new Uint16Array(N);
+const labels=new Uint16Array(N);
 const lut=new Uint8Array(32768), targets=Array(8), tracks=Array(8), tuned=[];
 let lutKey="", locks=[], lastScan=-Infinity, lastVideo=-1, scanDue=0, scanCost=1, zoom=1;
-let lastGuide=0, actualInterval=50, scanCount=0;
+let lastGuide=0, actualInterval=50, scanCount=0,regionSeq=0;
 function chroma(r,g,b){const s=r+g+b||1;return [r/s,g/s,b/s]}
 function palette(players){
   let key=0;
@@ -4713,12 +4684,12 @@ function palette(players){
     lut[i]=0;
     if(mx<52||delta<Math.max(28,mx*.36))continue;
     const s=r+g+b;
-    let min=.018,best=-1;
+    let min=.018,second=Infinity,best=-1;
     for(let j=0;j<8;j++){
       const c=rgb[j],d=(r/s-c[0])**2+(g/s-c[1])**2+(b/s-c[2])**2;
-      if(d<min){min=d;best=j}
+      if(d<min){second=min;min=d;best=j}else if(d<second)second=d;
     }
-    if(best>=0&&targets[best])lut[i]=best+1;
+    if(best>=0&&targets[best]&&second-min>.0015&&min<second*.72)lut[i]=best+1;
   }
 }
 function projectBox(v,x,y,w,h){
@@ -4742,13 +4713,15 @@ function scanColours(v,players){
     mask[n]=lut[((pixels[i]&248)<<7)|((pixels[i+1]&248)<<2)|(pixels[i+2]>>3)];
   }
   markerLight=light/(N/16*155);
+  labels.fill(0);regionSeq=0;
   const best=Array(8),now=performance.now();
   for(let i=0;i<N;i++){
     const c=mask[i];if(!c)continue;
     let size=1,x0=SW,x1=0,y0=SH,y1=0;
+    const region=++regionSeq;
     fifo[0]=i;mask[i]=0;
     for(let j=0;j<size;j++){
-      const k=fifo[j],x=k&127,y=k>>7;
+      const k=fifo[j],x=k&127,y=k>>7;labels[k]=region;
       if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
       if(x&&mask[k-1]===c){mask[k-1]=0;fifo[size++]=k-1}
       if(x<127&&mask[k+1]===c){mask[k+1]=0;fifo[size++]=k+1}
@@ -4756,38 +4729,58 @@ function scanColours(v,players){
       if(mask[k+SW]===c){mask[k+SW]=0;fifo[size++]=k+SW}
     }
     const w=x1-x0+1,h=y1-y0+1,fill=size/(w*h);
-    if(size<32||size>N*.52||w<4||h<4||fill<.32||w>h*5||h>w*5)continue;
+    if(size<32||size>N*.52||w<4||h<4||fill<.5||w>h*5||h>w*5)continue;
     const prev=tracks[c-1], b=projectBox(v,x0/SW,y0/SH,w/SW,h/SH);
     if(b.x+b.w<0||b.y+b.h<0||b.x>innerWidth||b.y>innerHeight)continue;
-    const near=prev&&now-prev.at<190&&Math.abs(b.x-prev.b.x)<b.w&&Math.abs(b.y-prev.b.y)<b.h;
+    const near=prev&&now-prev.at<190&&
+      Math.abs((b.x+b.w/2)-(prev.b.x+prev.b.w/2))<Math.max(b.w,prev.b.w)*.75&&
+      Math.abs((b.y+b.h/2)-(prev.b.y+prev.b.h/2))<Math.max(b.h,prev.b.h)*.75&&
+      size/prev.size>.4&&size/prev.size<2.5;
+    const stable=near?prev.stable+1:1;
     const rank=Math.min(size,400)*fill*(near?1.55:1);
     if(best[c-1]&&best[c-1].rank>=rank)continue;
     const conf=Math.min(1,.25+Math.min(.42,size/230)+.36*fill+(near?.08:0));
-    if(conf>=.5)best[c-1]={p:targets[c-1],b,rank,conf,area:size/N,at:now};
+    if(conf>=.5)best[c-1]={p:targets[c-1],b,rank,conf,area:size/N,at:now,region,size,stable};
   }
   locks=best.filter(Boolean);for(const o of locks)tracks[o.p.slot]=o;
   lastScan=now;scanCount++;
 }
 function aimed(strict){
   const x=innerWidth*(aimNDC.x+1)/2,y=innerHeight*(1-aimNDC.y)/2;
+  const now=performance.now(),v=$("cam");
   let pick=null,dist=Infinity;
   for(const o of locks){
-    if(o.p.dead||o.p.offline)continue;
+    if(o.p.dead||o.p.offline||now-o.at>(o.pose?180:Math.min(140,actualInterval*1.6)))continue;
     const b=o.b,dx=Math.abs((x-b.x)/b.w-.5),dy=Math.abs((y-b.y)/b.h-.5);
     const core=dx<=.5&&dy<=.5;
-    if(strict&&!core&&(o.pose||dx>1.25||dy>1.55))continue;
-    const d=dx*dx+dy*dy+(core?0:4);
-    if(d<dist){dist=d;pick=o;o.crit=core&&!o.pose}
+    if(strict){
+      if(!core)continue;
+      if(!o.pose){
+        if(o.stable<2||o.conf<.65)continue;
+        const scale=Math.max(innerWidth/v.videoWidth,innerHeight/v.videoHeight)*zoom;
+        const px=Math.floor(((x-innerWidth/2)/(v.videoWidth*scale)+.5)*SW);
+        const py=Math.floor(((y-innerHeight/2)/(v.videoHeight*scale)+.5)*SH);
+        if(px<1||px>=SW-1||py<1||py>=SH-1||labels[py*SW+px]!==o.region)continue;
+        // Confirm neighbours too so a single edge pixel cannot award a hit.
+        let support=0;
+        for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)
+          if(labels[(py+yy)*SW+px+xx]===o.region)support++;
+        if(support<5)continue;
+      }
+    }
+    const d=dx*dx+dy*dy;
+    if(d<dist){dist=d;pick=o;o.crit=core&&!o.pose&&dx<.3&&dy<.3}
   }
   return pick;
 }
+
 function clearLock(){
   locks=[];lastScan=-Infinity;
   $("markerBox").style.display="none";$("cross").classList.remove("lock");
 }
 function drawLock(){
   const on=aimed(true),o=on||aimed(false);
-  if(!o){clearLock();return}
+  if(!o){$("markerBox").style.display="none";$("cross").classList.remove("lock");return}
   const b=o.b,p=o.p,box=$("markerBox");
   Object.assign(box.style,{display:"block",left:b.x+"px",top:b.y+"px",width:b.w+"px",height:b.h+"px",borderColor:on?"#b6ff36":paints[p.slot][1]});
   $("markerHp").style.display="block";
@@ -4800,13 +4793,19 @@ function calibrateLive(){
   const v=$("cam");
   if(camState!=="live"||v.readyState<2)return "Enable the camera first.";
   ensureScanner();markerCtx.drawImage(v,0,0,SW,SH);
-  const d=markerCtx.getImageData(57,41,14,14).data;
+  const targetVideo=inSetup()?$("miniCam"):v;
+  const rect=targetVideo.getBoundingClientRect(),fit=inSetup()?"contain":"cover";
+  const scale=(fit==="contain"?Math.min(rect.width/v.videoWidth,rect.height/v.videoHeight):
+    Math.max(rect.width/v.videoWidth,rect.height/v.videoHeight))*(inSetup()?1:zoom);
+  const dw=v.videoWidth*scale,dh=v.videoHeight*scale;
+  const sampleW=Math.max(4,Math.round(30/dw*SW)),sampleH=Math.max(4,Math.round(30/dh*SH));
+  const d=markerCtx.getImageData(Math.floor((SW-sampleW)/2),Math.floor((SH-sampleH)/2),sampleW,sampleH).data;
   let r=0,g=0,b=0,n=0;
   for(let i=0;i<d.length;i+=4){
     if(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2])<40)continue;
     r+=d[i];g+=d[i+1];b+=d[i+2];n++;
   }
-  if(n<30)return "Centre a bright patch in the brackets and try again.";
+  if(n<d.length/4*.55)return "Centre a bright patch in the brackets and try again.";
   const slot=+$("calSlot").value,c=chroma(r,g,b);
   if($("calSlot").value===""||!Number.isInteger(slot)||!paints[slot])return "Choose a friend’s colour first.";
   let best=Infinity,nearest=-1;
@@ -4815,7 +4814,7 @@ function calibrateLive(){
     if(delta<best){nearest=k;best=delta}
   });
   if(nearest!==slot||best>.055)return "Expected "+paints[slot][0]+". Check your selection and lighting.";
-  tuned[slot]=c;lutKey="";return paints[slot][0]+" calibrated for this room.";
+  tuned[slot]=c;lutKey="";tracks.fill(null);clearLock();return paints[slot][0]+" calibrated for this room.";
 }
 // Optional worker. Never queue more than one frame or fall back to main-thread inference.
 let worker=null,modelOK=false,busy=false,watchdog=0,job=0,modelTime=0,slow=0;
@@ -5857,52 +5856,40 @@ window.addEventListener("appinstalled",function(){
 });
 function isTopLevel(){try{return window.self===window.top;}catch(e){return false;}}
 function updateAppTab(){
-  var tab=$("appTab");if(!tab)return;
-  var inGame=(typeof state!=="undefined"&&state==="playing");
-  if(inGame){tab.classList.remove("show");return;}
-  if(isStandalone()){
-    tab.textContent="✓ FULLSCREEN APP";
-    tab.classList.add("show","done");
-    return;
-  }
-  tab.classList.remove("done");
-  if(isIOS()){
-    tab.textContent="📱 iPHONE APP · FULLSCREEN";
-    tab.classList.add("show");
-  }else if(deferredInstall){
-    tab.textContent="📱 INSTALL APP · FULLSCREEN";
-    tab.classList.add("show");
-  }else{
-    tab.classList.remove("show");
-  }
+  const installed=isStandalone();
+  $("appTab").classList.remove("show");
+  const text=installed?"Home screen app ✓":"Add to Home Screen";
+  $("installHomeBtn").innerHTML=text+"<small>"+(installed?"Browser address bars are hidden":"More screen space on iPhone and Android")+"</small>";
+  $("installHomeBtn").hidden=installed;
+  $("installSetupBtn").hidden=installed;
 }
 function openAppSheet(){
-  audioInit();sfx.ui();
-  var status=$("appSheetStatus");
-  if(isStandalone()){
-    $("appSheetTag").textContent="You're already running the home-screen app — fullscreen, no browser bars. Nothing else to set up.";
-    $("appSteps").style.display="none";
-    $("appShareBtn").style.display="none";
-    $("appCopyBtn").style.display="none";
-    status.textContent="Fullscreen ✓";
-  }else if(deferredInstall&&!isIOS()){
-    $("appSheetTag").textContent="Install Lightstrike AR as an app: fullscreen, home-screen icon, no browser bars.";
-    $("appSteps").style.display="none";
-    $("appShareBtn").innerHTML="<span>📱 INSTALL APP</span>";
-    status.textContent="";
-  }else{
-    $("appSteps").style.display="";
-    $("appShareBtn").style.display="";
-    $("appCopyBtn").style.display="";
-    $("appShareBtn").innerHTML="<span>⤴ OPEN SHARE MENU</span>";
-    status.textContent=isTopLevel()?""
-      :"Tip: for Add to Home Screen, open this game in Safari first, then use Share ⤴ there.";
-  }
+  if(state==="playing")pauseGame();
+  const installed=isStandalone(),ios=isIOS(),status=$("appSheetStatus");
+  $("appSheetTag").textContent=installed?"The game is already running from your home screen.":
+    ios?"Save the game to your home screen and launch it from the icon to hide Safari’s bars.":
+    "Install the game and launch it from its icon for more screen space.";
+  $("appSteps").innerHTML=(ios?[
+    "Open this page in Safari.",
+    "Tap Safari’s Share button. In some layouts, open the menu first.",
+    "Choose Add to Home Screen, then Add.",
+    "Launch Lightstrike AR from the new icon."]:
+    ["Open this page in Chrome.","Tap Install app below if available, or open the ⋮ menu.",
+     "Choose Install app or Add to Home screen and confirm.","Launch Lightstrike AR from the new icon."])
+    .map(s=>"<li><span>"+s+"</span></li>").join("");
+  $("appSteps").hidden=installed;
+  $("appShareBtn").hidden=installed;
+  $("appCopyBtn").hidden=installed;
+  $("appShareBtn").innerHTML="<span>"+(!ios&&deferredInstall?"INSTALL APP":"SHOW INSTALL STEPS")+"</span>";
+  status.textContent="";
   $("appSheet").classList.add("show");
 }
+
 function closeAppSheet(){$("appSheet").classList.remove("show");}
 function bindAppTab(){
   $("appTab").addEventListener("click",openAppSheet);
+  $("installHomeBtn").addEventListener("click",openAppSheet);
+  $("installSetupBtn").addEventListener("click",openAppSheet);
   $("appCloseBtn").addEventListener("click",function(){
     sfx.ui();closeAppSheet();
     if(state==="paused")$("pauseScreen").classList.remove("hidden");
@@ -5914,8 +5901,9 @@ function bindAppTab(){
     audioInit();
     var status=$("appSheetStatus");
     if(deferredInstall&&!isIOS()){
-      deferredInstall.prompt();
-      deferredInstall.userChoice.then(function(choice){
+      const prompt=deferredInstall;deferredInstall=null;
+      prompt.prompt();
+      prompt.userChoice.then(function(choice){
         status.textContent=choice&&choice.outcome==="accepted"
           ?"Installing ✓ — open Lightstrike AR from your home screen."
           :"Install dismissed — tap INSTALL APP any time to retry.";
@@ -5924,18 +5912,8 @@ function bindAppTab(){
       }).catch(function(){});
       return;
     }
-    if(navigator.share){
-      var payload={title:"Lightstrike AR",text:"Lightstrike AR — AR shooting game"};
-      if(isTopLevel())payload.url=location.href;
-      navigator.share(payload).then(function(){
-        status.textContent="Now scroll in that menu and tap Add to Home Screen → Add.";
-      }).catch(function(err){
-        if(err&&err.name!=="AbortError")
-          status.textContent="Share menu didn't open — use Safari's Share ⤴ button, then Add to Home Screen.";
-      });
-    }else{
-      status.textContent="Use Safari's Share ⤴ button at the bottom of the screen, then scroll to Add to Home Screen → Add.";
-    }
+    status.textContent=isIOS()?"Tap Safari’s Share button, then Add to Home Screen and Add.":
+      "Tap the browser menu ⋮, then Install app or Add to Home screen.";
   });
   $("appCopyBtn").addEventListener("click",function(){
     audioInit();
