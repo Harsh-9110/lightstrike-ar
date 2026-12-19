@@ -57,15 +57,14 @@ async function testAudio(){
   let resumed=0,paused=0,closed=0;
   const a={document:{hidden:false},state:"title",clearInterval,startMusicLoop(){}};
   vm.runInNewContext(part("var AC=", "/* Haptic feedback"),a);
-  a.AC={state:"suspended",async resume(){this.state="running";resumed++},
+  a.AC={state:"running",async resume(){this.state="running";resumed++},
     async suspend(){this.state="suspended";paused++},async close(){closed++}};
   a.master={gain:{value:0},disconnect(){}};
   a.audioInit();assert.equal(resumed,0);
-  a.state="playing";a.audioInit();assert.equal(resumed,1);
+  a.state="playing";a.audioInit();assert.equal(resumed,0);
   a.state="paused";a.stopAudio(false);a.audioInit();
-  assert.equal(paused,1);assert.equal(resumed,1);assert.equal(a.master.gain.value,0);
-  a.state="playing";a.document.hidden=true;a.audioInit();assert.equal(resumed,1);
-  a.document.hidden=false;a.audioInit();assert.equal(resumed,2);
+  assert.equal(paused,1);assert.equal(resumed,0);assert.equal(a.master.gain.value,0);
+  a.state="playing";a.document.hidden=true;a.audioInit();assert.equal(resumed,0);
   a.state="title";a.stopAudio(true);a.audioInit();
   assert.equal(closed,1);
   assert.equal(a.AC,null);assert.equal(a.musicTimer,null);

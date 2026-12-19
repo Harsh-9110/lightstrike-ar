@@ -12,19 +12,36 @@ var TAU=Math.PI*2;
 var AC=null,master=null,muted=false,userVolume=0.95,audioUnlocked=false;
 var noiseBuf=null,reverbNode=null,audioBlocked=false,lastHitSfx=0,musicTimer=null,musicStep=0;
 var shotBufs=null,reloadBufs=null,shotIdx=[0,0,0],lastShotAt=0;
+var audioSources=new Set();
+function trackAudioSource(source){
+  audioSources.add(source);
+  source.addEventListener("ended",()=>audioSources.delete(source),{once:true});
+  return source;
+}
 function audioActive(){
   return state==="playing"&&!audioBlocked&&!document.hidden&&!muted&&userVolume>0;
 }
 function stopAudio(release=true){
   clearInterval(musicTimer);musicTimer=null;
-  if(master){master.gain.cancelScheduledValues?.(AC.currentTime);master.gain.value=0;master.disconnect()}
+  // Each shutdown operation is independent. A browser error stopping one
+  // source must not leave the other sources or the context playing.
+  if(master){
+    try{master.gain.cancelScheduledValues?.(AC?.currentTime||0);master.gain.value=0}catch(e){}
+    try{master.disconnect()}catch(e){}
+  }
+  for(const source of audioSources){
+    try{source.stop()}catch(e){}
+    try{source.disconnect()}catch(e){}
+  }
+  audioSources.clear();
   const ctx=AC;
   if(!ctx)return;
   if(release){
     AC=master=reverbNode=noiseBuf=null;
     shotBufs=reloadBufs=null;
     ctx.onstatechange=null;
-    ctx.close().catch(()=>{});
+    try{ctx.suspend().catch(()=>{})}catch(e){}
+    try{ctx.close().catch(()=>{})}catch(e){}
     musicStep=0;
   }else if(ctx.state!=="closed"){
     ctx.suspend().catch(()=>{});
@@ -33,12 +50,9 @@ function stopAudio(release=true){
 function audioInit(){
   if(!audioActive())return;
   if(AC){
-    // This path only reuses a running context. Suspended sessions are closed.
+    if(AC.state!=="running"){backgroundGame();return}
     master.gain.value=userVolume;
     startMusicLoop();
-    if(AC.state==="suspended"||AC.state==="interrupted"){
-      var rp=AC.resume();if(rp&&rp.catch)rp.catch(function(){});
-    }
     return;
   }
   try{
@@ -125,7 +139,7 @@ function panForPos(pos){
 }
 function tone(f0,f1,dur,type,vol,delay,pan){
   if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
-  var o=AC.createOscillator(),g=AC.createGain();
+  var o=trackAudioSource(AC.createOscillator()),g=AC.createGain();
   o.type=type||"sine";o.frequency.setValueAtTime(Math.max(20,f0),t);
   o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+dur);
   g.gain.setValueAtTime(0.0001,t);
@@ -135,7 +149,7 @@ function tone(f0,f1,dur,type,vol,delay,pan){
 }
 function noiseHit(dur,vol,filterType,freq,q,delay,pan,verbAmt){
   if(!AC||!audioActive()||!noiseBuf)return;var t=AC.currentTime+(delay||0);
-  var s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;
+  var s=trackAudioSource(AC.createBufferSource());s.buffer=noiseBuf;s.loop=true;
   s.playbackRate.value=rand(0.92,1.08);
   var f=AC.createBiquadFilter();f.type=filterType||"lowpass";
   f.frequency.setValueAtTime(freq||900,t);
@@ -153,7 +167,7 @@ function noiseHit(dur,vol,filterType,freq,q,delay,pan,verbAmt){
 function noiseBurst(dur,vol,freq){noiseHit(dur,vol,"lowpass",freq||900,0.7,0,null,0.25);}
 function thump(f0,f1,dur,vol,delay){
   if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
-  var o=AC.createOscillator(),g=AC.createGain();
+  var o=trackAudioSource(AC.createOscillator()),g=AC.createGain();
   o.type="sine";o.frequency.setValueAtTime(f0,t);
   o.frequency.exponentialRampToValueAtTime(Math.max(24,f1),t+dur);
   g.gain.setValueAtTime(0.0001,t);
@@ -189,7 +203,7 @@ function ping(freq,vol,delay,pan){
 /* Low brass-like sting for announcements (filtered saw, soft attack). */
 function brass(freq,dur,vol,delay){
   if(!AC||!audioActive())return;var t=AC.currentTime+(delay||0);
-  var o=AC.createOscillator(),o2=AC.createOscillator(),f=AC.createBiquadFilter(),g=AC.createGain();
+  var o=trackAudioSource(AC.createOscillator()),o2=trackAudioSource(AC.createOscillator()),f=AC.createBiquadFilter(),g=AC.createGain();
   o.type="sawtooth";o.frequency.value=freq;
   o2.type="triangle";o2.frequency.value=freq/2;
   f.type="lowpass";f.Q.value=0.8;
@@ -386,7 +400,7 @@ function gunshot(kind){
   if(!AC||!audioActive())return;
   if(shotBufs&&shotBufs[kind]&&shotBufs[kind].length){
     var variants=shotBufs[kind];
-    var src=AC.createBufferSource();
+    var src=trackAudioSource(AC.createBufferSource());
     src.buffer=variants[shotIdx[kind]%variants.length];shotIdx[kind]++;
     // AK full-auto gets the widest pitch scatter so the rhythm barks
     // instead of looping; level scatter too, like real ammunition
@@ -468,7 +482,7 @@ function playReloadBuf(dur,empty,kind){
   if(!AC||!audioActive()||!reloadBufs||!reloadBufs[kind])return false;
   var buf=reloadBufs[kind][empty?1:0];
   if(!buf)return false;
-  var src=AC.createBufferSource();src.buffer=buf;
+  var src=trackAudioSource(AC.createBufferSource());src.buffer=buf;
   src.playbackRate.value=clamp(RELOAD_DUR[kind][empty?1:0]/(dur||RELOAD_DUR[kind][empty?1:0]),0.8,1.25);
   var g=AC.createGain();g.gain.value=0.95;
   src.connect(g);g.connect(master);
@@ -512,7 +526,7 @@ function queueAudioRenders(){
 function mechNoise(dur,vol,f0,f1,delay){
   // short filtered-noise sweep for mag slides / pump / charge handle
   if(!AC||!audioActive()||!noiseBuf)return;var t=AC.currentTime+(delay||0);
-  var src=AC.createBufferSource();src.buffer=noiseBuf;src.loop=true;
+  var src=trackAudioSource(AC.createBufferSource());src.buffer=noiseBuf;src.loop=true;
   var f=AC.createBiquadFilter();f.type="bandpass";f.Q.value=2.2;
   f.frequency.setValueAtTime(f0,t);
   f.frequency.exponentialRampToValueAtTime(Math.max(80,f1),t+dur);
@@ -2876,7 +2890,7 @@ function beginPlay(){
   tryPlayFullscreen();
   if(!statsRecorded)statsRecordResult(false);
   resetGame();
-  state="playing";audioBlocked=false;audioInit();
+  state="playing";activateGameAudio();
   statsMatchStart();
   renderer.domElement.style.visibility="visible";fpsEMA=60;qualityTimer=3;applyQuality();setupMode();
   $("restartBtn").hidden=gameMode!=="survival";$("restartBtn").style.display=gameMode==="survival"?"":"none";
@@ -2890,6 +2904,7 @@ function beginPlay(){
   if(typeof closeSideMenu==="function")closeSideMenu(false);
   $("gunScreen").classList.add("hidden");
   if(gameMode==="survival")startWave();
+  if(audioBlocked)pauseGame();
   updateHUD();
   // gyro in every mode: forward = where the phone points at match start
   gyroHintShown=false;
@@ -2912,7 +2927,8 @@ function pauseGame(){
 }
 function resumeGame(){
   if(state!=="paused")return;
-  state="playing";audioBlocked=false;audioInit();closeAppSheet();updateAppTab();
+  if(document.hidden||audioBlocked&&navigator.userActivation?.isActive!==true)return;
+  state="playing";activateGameAudio();closeAppSheet();updateAppTab();
   $("pauseScreen").classList.add("hidden");
 }
 function gameOver(won){
@@ -3102,7 +3118,7 @@ function bindInput(){
   $("restartBtn").addEventListener("click",function(){if(gameMode==="match")return;if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("againBtn").addEventListener("click",function(){if(gameMode==="match"){if(mp.isHost)hostStartMatch();else toTitle();return}if(gameMode==="versus"){rematch();return}if(gameMode==="survival")endless=false;beginPlay();});
   $("endlessBtn").addEventListener("click",function(){
-    endless=true;state="playing";audioBlocked=false;audioInit();
+    endless=true;state="playing";activateGameAudio();
     $("endScreen").classList.add("hidden");
     hp=100;shield=50;weaponAmmo=WEAPONS.map(function(w){return w.mag;});ammo=weaponAmmo[curWeapon];wave=6;
     startWave();updateHUD();
@@ -3204,6 +3220,8 @@ function bindInput(){
   });
   window.addEventListener("resize",updateOrientation);
   window.addEventListener("orientationchange",function(){gyroSnap=true;setTimeout(updateOrientation,60);});
+}
+function bindGameLifecycle(){
   document.addEventListener("visibilitychange",function(){
     if(document.hidden){backgroundGame();return}
 
@@ -3237,6 +3255,10 @@ function backgroundGame(){
   firing=adsHeld=grenadeAimHeld=false;keys={};yawVel=0;
   joyVec.x=joyVec.y=0;
   clearLock();
+}
+function activateGameAudio(){
+  audioBlocked=document.hidden||audioBlocked&&navigator.userActivation?.isActive!==true;
+  audioInit();
 }
 var portraitOverride=false,fsPending=null,fsAutoTried=false;
 function isStandalone(){
@@ -6427,6 +6449,7 @@ initGL();
 playerPos=new THREE.Vector3(0,1.6,0);
 onResize();
 bindInput();
+bindGameLifecycle();
 bindExpansionInput();
 bindMenuInput();
 bindVersusInput();

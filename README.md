@@ -34,6 +34,7 @@ node tests.cjs
 node virtual.test.cjs
 node session.test.cjs
 node phone.test.cjs
+node background-audio.test.cjs
 npx --yes terser@5.51.4 game.js -c -m -o play.js
 ```
 
@@ -41,7 +42,7 @@ The static deployment uses index.html, arena.css, play.js, three-r1.js, peer-1.5
 
 ## Release checks
 
-Phone lifecycle checks cover simulated blur, visibility loss and interrupted audio. A minimize closes the audio context and requires Resume when the game returns. There is no looping HTML audio element or continuous ambience. Validate the device Home gesture, app switcher and lock screen on physical iPhone Safari and Android Chrome before treating mobile audio as verified.
+Phone lifecycle checks cover simulated blur, visibility loss, page hiding and freezing. These events explicitly stop and disconnect every tracked sound source, mute and disconnect output, and suspend and close the context. Cleanup continues if an individual audio operation throws. Returning focus does not resume sound. A late room start also cannot enable sound without a fresh player gesture. There is no looping HTML audio element or continuous ambience. Validate the device Home gesture, app switcher and lock screen on physical iPhone Safari and Android Chrome, including home screen installations, before treating mobile audio as verified.
 
 The Add to Home Screen buttons show platform instructions. Android can use its install prompt when available. iPhone installation is completed through Safari's Share menu. The game is a home screen web app.
 
